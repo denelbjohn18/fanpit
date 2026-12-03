@@ -1,0 +1,706 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties, MouseEvent } from 'react'
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, ArrowUpRight, List, MagnifyingGlass, PencilSimple, Trash, X } from '@phosphor-icons/react'
+import Arena from './Arena'
+import Venue from './Venue'
+import FestivalEntrance from './FestivalEntrance'
+import { MAP_HEIGHT, MAP_STAGE_ANCHORS, MAP_WIDTH, STAGE_COLORS } from './map-art'
+import type { Artist, Entry, Festival, Stage } from './types'
+
+const CardDialog = lazy(() => import('./CardDialog'))
+const demoArtists: Artist[] = [
+  { id: 'demo-future', name: 'Future', count: 12 },
+  { id: 'demo-sza', name: 'SZA', count: 12 },
+  { id: 'demo-men-i-trust', name: 'Men I Trust', count: 12 },
+  { id: 'demo-tyler', name: 'Tyler, the Creator', count: 12 },
+  { id: 'demo-kaytranada', name: 'Kaytranada', count: 12 },
+]
+
+const sampleFans = [
+  ['Maya', 0.01, 218], ['Dev', 0.06, 940], ['Andy', 0.05, 798], ['June', 0.15, 1711],
+  ['Rae', 0.25, null], ['Isha', 0.9, null], ['Sam', 0.5, 4060], ['Nico', 0.06, null],
+  ['Kit', 0.7, null], ['Drew', 0.09, 1070], ['Lou', 0.12, null], ['Jo', null, 2800],
+] as const
+
+function sampleStage(artist: Artist): Stage {
+  const entries = sampleFans.map(([name, percentile, rank], index) => ({
+    id: `${artist.id}-${index}`, artistId: artist.id, artistName: artist.name, name, percentile, rank,
+    year: 2026, createdAt: '2026-12-02T12:00:00.000Z',
+  })).sort((a, b) => (a.percentile ?? 101) - (b.percentile ?? 101))
+  return { artist, entries, highlighted: [], nextCursor: null }
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.error === 'string' ? body.error : 'Could not reach the festival. Try again.')
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+function artistIndex(id: string) {
+  let hash = 0
+  for (const char of id) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return hash % STAGE_COLORS.length
+}
+
+function stageUrl(id: string) {
+  return `/stage/${encodeURIComponent(id)}/2026`
+}
+
+function PanelNav() {
+  return <div className="panel-nav">
+    <nav className="main-nav" aria-label="Stage lineup">
+      <NavLink to="/#grounds" end state={{ lineupOpen: true }}>All stages</NavLink>
+      <NavLink to="/my-festival" state={{ lineupOpen: true }}>My Festival</NavLink>
+    </nav>
+  </div>
+}
+
+function SceneControls({ open, onToggle, panelId, backTo, backLabel, onBack, artistName }: {
+  open: boolean, onToggle: () => void, panelId: 'lineup-panel' | 'stage-panel', backTo: string,
+  backLabel: string, onBack?: (event: MouseEvent<HTMLAnchorElement>) => void, artistName?: string,
+}) {
+  return <nav className="scene-controls" aria-label="Festival controls">
+    <Link className="scene-back" to={backTo} onClick={onBack} aria-label={backLabel}>
+      <ArrowLeft size={20} aria-hidden="true" />
+    </Link>
+    <button id="panel-toggle" className="scene-toggle" type="button" aria-controls={panelId} aria-expanded={open}
+      aria-label={!open && artistName ? `Crowd for ${artistName}` : undefined} onClick={() => {
+      onToggle()
+      if (!open) window.requestAnimationFrame(() => {
+        const panel = document.getElementById(panelId)
+        const target = panel?.querySelector<HTMLElement>('[data-route-heading]') ?? panel?.querySelector('a')
+        target?.focus()
+      })
+    }}>
+      {open ? <X size={18} aria-hidden="true" /> : <List size={18} aria-hidden="true" />}
+      {open ? 'Close' : panelId === 'stage-panel' ? 'Crowd' : 'Lineup'}
+      {!open && artistName && <span className="scene-artist">{artistName}</span>}
+    </button>
+  </nav>
+}
+
+function FindStageButton({ onClick }: { onClick: () => void }) {
+  return <div className="moshpit-dock">
+    <button id="find-stage" className="find-stage-button" type="button" onClick={onClick}>
+      Find my stage <ArrowRight size={24} weight="bold" aria-hidden="true" />
+    </button>
+  </div>
+}
+
+function useDrawer(initialOpen: boolean) {
+  const [open, setOpen] = useState(initialOpen)
+  useEffect(() => {
+    if (!open) return
+    function close(event: KeyboardEvent) {
+      const toggle = visible('panel-toggle')
+      if (!toggle || event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return
+      setOpen(false)
+      toggle.focus()
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [open])
+  return [open, setOpen] as const
+}
+
+type EnterStage = (event: MouseEvent<HTMLAnchorElement>, artist: Artist, color: number, slot: number) => void
+
+interface GroundsProps {
+  personal: boolean
+  me: Festival
+  revision: number
+  onAdd: () => void
+  onEnter: EnterStage
+  onReady: () => void
+  onEdit: (entry: Entry) => void
+  onRemove: (entry: Entry) => void
+}
+
+function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRemove }: GroundsProps) {
+  const location = useLocation()
+  const [publicArtists, setPublicArtists] = useState<Artist[] | null>(null)
+  const [searchRows, setSearchRows] = useState<Artist[] | null>(null)
+  const [query, setQuery] = useState<string>(location.state?.lineupQuery ?? '')
+  const [error, setError] = useState('')
+  const [searchError, setSearchError] = useState('')
+  const [panelOpen, setPanelOpen] = useDrawer(location.state?.lineupOpen ?? personal)
+  const trimmed = query.trim()
+
+  useEffect(() => {
+    if (personal) return
+    const controller = new AbortController()
+    setError('')
+    request<{artists: Artist[]}>('/api/artists', { signal: controller.signal })
+      .then(result => setPublicArtists(result.artists))
+      .catch(error => { if (!controller.signal.aborted) setError(error.message) })
+    return () => controller.abort()
+  }, [personal, revision])
+
+  useEffect(() => {
+    if (personal || !trimmed || publicArtists?.length === 0) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      request<{artists: Artist[]}>(`/api/artists?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal })
+        .then(result => setSearchRows(result.artists))
+        .catch(error => { if (!controller.signal.aborted) setSearchError(error.message) })
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [personal, publicArtists, trimmed])
+
+  const demo = !personal && publicArtists?.length === 0
+  const mapped = personal
+    ? me.entries.map(entry => ({ id: entry.artistId, name: entry.artistName, count: 0 }))
+    : demo ? demoArtists : (publicArtists ?? [])
+  const result = trimmed ? (demo || personal
+    ? mapped.filter(artist => artist.name.toLocaleLowerCase().includes(trimmed.toLocaleLowerCase()))
+    : searchRows ?? []) : mapped
+  const anchors = mapped.slice(0, 5)
+
+  useEffect(() => {
+    const loaded = personal || publicArtists !== null || error
+    const searched = !trimmed || personal || demo || searchRows !== null || searchError || error
+    if (loaded && searched) onReady()
+  }, [personal, publicArtists, error, trimmed, demo, searchRows, searchError, onReady])
+
+  return (
+    <main id="main-content" tabIndex={-1} className="festival-page page-grounds" data-panel-open={panelOpen} aria-label={personal ? 'My Festival' : 'Festival grounds'}>
+      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} panelId="lineup-panel" backTo="/#festival-intro" backLabel="Back to the festival entrance" />
+      <Venue stages={anchors} initialPan={location.state?.venuePan} onEnter={(event, artist, index) => onEnter(event, artist, index, index)} />
+      <aside id="lineup-panel" className="festival-panel lineup-panel" data-open={panelOpen} inert={!panelOpen} aria-labelledby="festival-heading">
+        <PanelNav />
+        <div className="panel-body">
+          <div className="lineup-heading">
+            <h1 id="festival-heading" data-route-heading tabIndex={-1}>{personal ? 'Your lineup' : 'Festival grounds'}</h1>
+          </div>
+          <div className="stage-search">
+            <MagnifyingGlass size={19} weight="bold" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={personal ? 'Find an artist in your lineup' : 'Find an artist'}
+              placeholder="Find an artist"
+              value={query}
+              onChange={event => {
+                if (trimmed !== event.target.value.trim()) {
+                  setSearchRows(null)
+                  setSearchError('')
+                }
+                setQuery(event.target.value)
+              }}
+            />
+          </div>
+          {demo && <p className="demo-note"><strong>Sample lineup</strong> · Explore a demo crowd</p>}
+          {error && <p className="inline-error" role="status">{error}</p>}
+          {personal && me.entries.length === 0 && <p className="empty-lineup">Your first artist card unlocks a stage.</p>}
+          {!personal && !error && publicArtists === null && <p className="empty-lineup" role="status">Opening the grounds…</p>}
+          {!personal && trimmed && !error && searchError && <p className="inline-error" role="status">{searchError}</p>}
+          {!personal && trimmed && !error && !searchError && publicArtists !== null && !demo && !searchRows && <p className="empty-lineup" role="status">Finding stages…</p>}
+          {trimmed && !error && (demo || searchRows || (personal && mapped.length > 0)) && result.length === 0 && <p className="empty-lineup" role="status">No stages match that name.</p>}
+          <ul className="stage-list">
+            {result.map(artist => {
+              const mappedIndex = anchors.findIndex(anchor => anchor.id === artist.id)
+              const colorIndex = mappedIndex >= 0 ? mappedIndex : artistIndex(artist.id)
+              const entry = personal ? me.entries.find(item => item.artistId === artist.id) : undefined
+              return (
+                <li key={artist.id}>
+                  <Link id={`lineup-stage-${artist.id}`} className="stage-row" to={stageUrl(artist.id)} state={{ colorIndex }} onClick={event => onEnter(event, artist, colorIndex, mappedIndex)}>
+                    <span className="stage-code" style={{ '--stage-color': STAGE_COLORS[colorIndex] } as CSSProperties} aria-hidden="true">{mappedIndex >= 0 ? mappedIndex + 1 : '•'}</span>
+                    <span className="stage-name">
+                      <strong>{artist.name}</strong>
+                      <small>{entry
+                        ? [entry.percentile != null && `Top ${entry.percentile}%`, entry.rank != null && `Global #${entry.rank.toLocaleString()}`].filter(Boolean).join(' · ')
+                        : demo ? 'Sample crowd' : `${artist.count.toLocaleString()} ${artist.count === 1 ? 'fan' : 'fans'}`}</small>
+                    </span>
+                    <ArrowUpRight size={18} weight="bold" aria-hidden="true" />
+                  </Link>
+                  {entry && (
+                    <div className="manage-row">
+                      <button id={`edit-stage-${entry.artistId}`} className="link-button" type="button" onClick={() => onEdit(entry)}><PencilSimple size={14} /> Edit</button>
+                      <button className="link-button" type="button" onClick={() => onRemove(entry)}><Trash size={14} /> Remove</button>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+        <p className="festival-note">Fan-made for Wrapped 2026</p>
+      </aside>
+      <FindStageButton onClick={onAdd} />
+    </main>
+  )
+}
+
+interface StageViewProps {
+  me: Festival
+  revision: number
+  onAdd: (artist?: Artist, entry?: Entry) => void
+  onBack: (event: MouseEvent<HTMLAnchorElement>) => void
+  onReport: (id: string) => void
+  announce: (message: string) => void
+  onSettled: (artistId: string) => void
+}
+
+function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled }: StageViewProps) {
+  const { artistId = '' } = useParams()
+  const [search, setSearch] = useSearchParams()
+  const location = useLocation()
+  const demoArtist = demoArtists.find(artist => artist.id === artistId)
+  const demo = Boolean(demoArtist)
+  const pins = [...new Set((search.get('pins') || '').split(',').filter(value => /^[a-z\d-]{1,96}$/i.test(value)))].slice(0, 5)
+  const pinKey = pins.join(',')
+  const [stage, setStage] = useState<Stage | null>(null)
+  const [extra, setExtra] = useState<Entry[]>([])
+  const [resolvedPins, setResolvedPins] = useState<string | null>(null)
+  const [extraCursor, setExtraCursor] = useState<string | null>(null)
+  const [paged, setPaged] = useState(false)
+  const [paging, setPaging] = useState(false)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const showCard = location.state?.showCard === true
+  const spotlightId = location.state?.spotlightId as string | undefined
+  const [panelOpen, setPanelOpen] = useDrawer(showCard)
+  const epoch = useRef(0)
+  const recordedShare = useRef<string | null>(null)
+  const fromShare = search.get('via') === 'share'
+  const own = me.entries.find(entry => entry.artistId === artistId)
+  const urlColor = search.get('color')
+  const suppliedIndex = location.state?.colorIndex ?? (urlColor !== null && /^\d$/.test(urlColor) ? Number(urlColor) : undefined)
+  const colorIndex: number = typeof suppliedIndex === 'number' && STAGE_COLORS[suppliedIndex]
+    ? suppliedIndex : demoArtist ? demoArtists.indexOf(demoArtist) : artistIndex(artistId)
+  const color = STAGE_COLORS[colorIndex]
+
+  useEffect(() => { setPanelOpen(showCard) }, [artistId, revision, setPanelOpen, showCard])
+
+  useEffect(() => {
+    epoch.current += 1
+    setStage(null)
+    setExtra([])
+    setResolvedPins(null)
+    setPaged(false)
+    setPaging(false)
+    setError('')
+  }, [artistId, revision])
+
+  useEffect(() => {
+    if (demoArtist) {
+      setStage(sampleStage(demoArtist))
+      return
+    }
+    const controller = new AbortController()
+    async function refresh(initial: boolean) {
+      try {
+        const query = new URLSearchParams()
+        if (pinKey) query.set('pins', pinKey)
+        if (initial && fromShare && recordedShare.current !== artistId) {
+          query.set('visit', 'shared')
+          recordedShare.current = artistId
+        }
+        const result = await request<Stage>(`/api/stage/${encodeURIComponent(artistId)}/2026?${query}`, { signal: controller.signal })
+        if (!controller.signal.aborted) {
+          setStage(result)
+          setResolvedPins(pinKey)
+          setError('')
+        }
+      } catch (error) {
+        if (initial && !controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not open this stage.')
+      }
+    }
+    void refresh(true)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refresh(false)
+    }, 30_000)
+    const resume = () => { if (document.visibilityState === 'visible') void refresh(false) }
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [artistId, demoArtist, fromShare, pinKey, revision, retry])
+
+  const livePins = !demo && resolvedPins === pinKey && stage?.artist.id === artistId
+    ? pins.filter(id => stage.highlighted.some(entry => entry.id === id)) : pins
+
+  function onPin(id: string) {
+    const next = livePins.includes(id) ? livePins.filter(pin => pin !== id) : [...livePins, id]
+    if (next.length > 5) {
+      announce('You can compare up to five fans.')
+      return
+    }
+    const params = new URLSearchParams(search)
+    if (next.length) params.set('pins', next.join(','))
+    else params.delete('pins')
+    setSearch(params, { replace: true, state: { ...location.state, colorIndex } })
+  }
+
+  function share(which: 'spot' | 'comparison' = 'spot') {
+    if (!stage) return
+    const url = new URL(stageUrl(artistId), window.location.origin)
+    const selected = which === 'spot'
+      ? [...new Set([own?.id, ...livePins].filter((value): value is string => Boolean(value)))].slice(0, 5)
+      : livePins
+    url.searchParams.set('color', String(colorIndex))
+    url.searchParams.set('via', 'share')
+    if (selected.length) url.searchParams.set('pins', selected.join(','))
+    void navigator.clipboard?.writeText(url.href).then(
+      () => announce('Stage link copied.'),
+      () => {
+        if (navigator.share) void navigator.share({ title: `${stage.artist.name} · Fan Roll Call`, url: url.href }).catch(() => {})
+        else window.prompt('Copy this stage link', url.href)
+      },
+    )
+    if (!navigator.clipboard) {
+      if (navigator.share) void navigator.share({ title: `${stage.artist.name} · Fan Roll Call`, url: url.href }).catch(() => {})
+      else window.prompt('Copy this stage link', url.href)
+    }
+  }
+
+  async function loadMore() {
+    const cursor = paged ? extraCursor : stage?.nextCursor
+    if (!cursor || paging) return
+    setPaging(true)
+    const current = epoch.current
+    try {
+      const result = await request<Stage>(`/api/stage/${encodeURIComponent(artistId)}/2026?cursor=${encodeURIComponent(cursor)}`)
+      if (current !== epoch.current) return
+      setExtra(previous => [...previous, ...result.entries])
+      setPaged(true)
+      setExtraCursor(result.nextCursor)
+    } catch {
+      if (current === epoch.current) announce('Could not load more fans. Try again.')
+    } finally {
+      if (current === epoch.current) setPaging(false)
+    }
+  }
+
+  const currentStage = stage?.artist.id === artistId ? stage : null
+  const entries = currentStage ? [...new Map([...currentStage.entries, ...extra].map(entry => [entry.id, entry])).values()] : []
+  const highlighted = currentStage ? [...new Map([
+    ...currentStage.highlighted,
+    ...entries.filter(entry => pins.includes(entry.id)),
+    ...(own ? [own] : []),
+  ].map(entry => [entry.id, entry])).values()] : []
+  const canPage = Boolean(paged ? extraCursor : currentStage?.nextCursor)
+  const arrived = currentStage !== null || Boolean(error)
+  useEffect(() => {
+    if (arrived) onSettled(artistId)
+  }, [arrived, artistId, onSettled])
+
+  return (
+    <main id="main-content" tabIndex={-1} className="festival-page page-stage" data-panel-open={panelOpen} aria-label={currentStage?.artist.name ?? demoArtist?.name ?? 'Artist stage'} style={{ '--stage-color': color } as CSSProperties}>
+      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} panelId="stage-panel" backTo="/#grounds" backLabel="Back to the festival grounds" onBack={onBack} artistName={currentStage?.artist.name ?? demoArtist?.name} />
+      {currentStage ? (
+        <Arena
+          artist={currentStage.artist}
+          entries={entries}
+          highlighted={highlighted}
+          ownId={own?.id}
+          spotlightId={spotlightId}
+          revision={revision}
+          pins={livePins}
+          onPin={onPin}
+          onEdit={own ? () => onAdd(currentStage.artist, own) : undefined}
+          onShare={share}
+          onReport={demo ? () => announce('This is a sample card.') : onReport}
+          onMore={canPage ? () => void loadMore() : undefined}
+          loadingMore={paging}
+          color={color}
+          demo={demo}
+          panelOpen={panelOpen}
+          onPanelOpenChange={setPanelOpen}
+          panelHeader={<PanelNav />}
+        />
+      ) : <>
+        <aside id="stage-panel" className="festival-panel" data-open={panelOpen} inert={!panelOpen}>
+          <PanelNav />
+        </aside>
+        <div className="stage-fallback">
+          <h1>{error ? 'Stage unavailable' : 'Opening the stage…'}</h1>
+          <div role="status">{error}</div>
+          {error && <button className="button button-outline" type="button" onClick={() => { setError(''); setRetry(value => value + 1) }}>Try again</button>}
+        </div>
+      </>}
+      <FindStageButton onClick={() => onAdd(own ? undefined : currentStage?.artist ?? demoArtist)} />
+    </main>
+  )
+}
+
+type Dialog = { artist?: Artist, entry?: Entry, initialFile?: File }
+type Confirm = { action: 'remove', entry: Entry } | { action: 'report', id: string }
+type Dive = {
+  artistId: string
+  origin: string
+  color: number
+  phase: 'approach' | 'cover' | 'reveal'
+  camera?: CSSProperties
+}
+
+function visible(id: string) {
+  const node = document.getElementById(id)
+  return node?.getClientRects().length && !node.closest('[inert]') && getComputedStyle(node).visibility !== 'hidden' ? node : undefined
+}
+
+export default function App() {
+  const [me, setMe] = useState<Festival>({ name: null, entries: [] })
+  const [revision, setRevision] = useState(0)
+  const [card, setCard] = useState<Dialog | null>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [confirmError, setConfirmError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState('')
+  const [dive, setDive] = useState<Dive | null>(null)
+  const isDiving = dive !== null
+  const navigate = useNavigate()
+  const location = useLocation()
+  const confirmRef = useRef<HTMLDialogElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const pendingArtist = useRef<Artist | undefined>(undefined)
+  const lastPath = useRef(location.pathname)
+  const returnFocus = useRef<string | null>(null)
+  const restoreGroundsFocus = useCallback(() => {
+    if (!returnFocus.current) return false
+    const control = visible(returnFocus.current)
+    if (!control) return false
+    returnFocus.current = null
+    control.focus({ preventScroll: true })
+    return true
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    request<Festival>('/api/me').then(value => {
+      if (active) setMe(value)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [revision])
+
+  useEffect(() => {
+    if (dive) return
+    if (lastPath.current === location.pathname) return
+    const returningToGrounds = lastPath.current.startsWith('/stage/') && (location.pathname === '/' || location.pathname === '/my-festival')
+    returnFocus.current = returningToGrounds ? location.state?.returnControl ?? null : null
+    lastPath.current = location.pathname
+    const frame = window.requestAnimationFrame(() => {
+      if (returningToGrounds && location.state?.returnControl && (!returnFocus.current || restoreGroundsFocus())) return
+      if (location.pathname === '/' && location.hash === '#festival-intro') return
+      const target = visible('panel-toggle') ?? visible('main-content')
+      target?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [dive, location.pathname, location.hash, location.state, restoreGroundsFocus])
+
+  useEffect(() => {
+    if (!isDiving) return
+    const cancel = () => setDive(null)
+    window.addEventListener('popstate', cancel)
+    return () => window.removeEventListener('popstate', cancel)
+  }, [isDiving])
+
+  useEffect(() => {
+    if (!dive) return
+    const destination = stageUrl(dive.artistId)
+    if (dive.phase === 'cover' && location.pathname === dive.origin) return
+    const expected = dive.phase === 'approach' ? dive.origin : destination
+    if (location.pathname !== expected) {
+      setDive(null)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (dive.phase === 'approach') {
+        setDive({ ...dive, phase: 'cover' })
+        navigate(destination, { state: { colorIndex: dive.color, fromGrounds: true } })
+      } else if (dive.phase === 'cover') {
+        setDive({ ...dive, phase: 'reveal' })
+      } else {
+        setDive(null)
+      }
+    }, dive.phase === 'approach' ? 480 : dive.phase === 'cover' ? 250 : 500)
+    return () => window.clearTimeout(timer)
+  }, [dive, location.pathname, navigate])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(''), 4500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  useEffect(() => {
+    const dialog = confirmRef.current
+    if (confirm && dialog && !dialog.open) dialog.showModal()
+  }, [confirm])
+
+  const announce = useCallback((message: string) => setToast(message), [])
+  const stageSettled = useCallback((artistId: string) => {
+    setDive(current => current?.phase === 'cover' && current.artistId === artistId
+      ? { ...current, phase: 'reveal' } : current)
+  }, [])
+
+  function rememberGrounds(control: string) {
+    const panel = document.getElementById('lineup-panel')
+    const scrollport = document.querySelector<HTMLElement>('[data-venue-scroller]')
+    const view = {
+      ...location.state,
+      lineupOpen: panel?.dataset.open === 'true',
+      lineupQuery: panel?.querySelector<HTMLInputElement>('input[type="search"]')?.value ?? '',
+      venuePan: Number(scrollport?.dataset.pan ?? 0.5),
+      returnControl: control,
+    }
+    // Store the view on the grounds history entry so browser Back restores it too.
+    window.history.replaceState({ ...window.history.state, usr: view }, '', location.pathname === '/' ? '/#grounds' : location.pathname)
+  }
+
+  function backToGrounds(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (location.state?.fromGrounds) {
+      event.preventDefault()
+      navigate(-1)
+    }
+  }
+
+  function enterStage(event: MouseEvent<HTMLAnchorElement>, artist: Artist, color: number, slot: number) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.defaultPrevented) return
+    event.preventDefault()
+    if (dive) return
+    const to = stageUrl(artist.id)
+    rememberGrounds(event.currentTarget.id)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      navigate(to, { state: { colorIndex: color, fromGrounds: true } })
+      return
+    }
+    const anchor = MAP_STAGE_ANCHORS[slot]
+    const plane = document.querySelector('[data-venue-plane]')?.getBoundingClientRect()
+    const camera = anchor && plane ? {
+      '--camera-x': `${100 * anchor[0] / MAP_WIDTH}%`,
+      '--camera-y': `${100 * anchor[1] / MAP_HEIGHT}%`,
+      '--camera-dx': `${window.innerWidth / 2 - plane.left - plane.width * anchor[0] / MAP_WIDTH}px`,
+      '--camera-dy': `${window.innerHeight / 2 - plane.top - plane.height * anchor[1] / MAP_HEIGHT}px`,
+    } as CSSProperties : undefined
+    setDive({ artistId: artist.id, origin: location.pathname, color, phase: 'approach', camera })
+  }
+
+  function add(artist?: Artist, entry?: Entry) {
+    if (entry) {
+      setCard({ entry })
+      return
+    }
+    pendingArtist.current = artist?.id.startsWith('demo-') ? undefined : artist
+    picker.current?.click()
+  }
+
+  function save(entry: Entry) {
+    const retained = location.pathname === stageUrl(entry.artistId) ? new URLSearchParams(location.search) : new URLSearchParams()
+    if (location.pathname.startsWith('/stage/demo-')) retained.delete('pins')
+    setMe(previous => ({
+      name: entry.name,
+      entries: previous.entries.some(item => item.id === entry.id)
+        ? previous.entries.map(item => item.id === entry.id ? entry : item)
+        : [...previous.entries, entry],
+    }))
+    setCard(null)
+    setRevision(current => current + 1)
+    const next = retained.toString()
+    const destination = stageUrl(entry.artistId)
+    const fromStage = location.pathname.startsWith('/stage/')
+    if (!fromStage) rememberGrounds(card?.entry ? `edit-stage-${entry.artistId}` : 'find-stage')
+    navigate(destination + (next ? `?${next}` : ''), {
+      replace: fromStage,
+      state: {
+        colorIndex: location.pathname === destination ? location.state?.colorIndex ?? artistIndex(entry.artistId) : artistIndex(entry.artistId),
+        fromGrounds: !fromStage || location.state?.fromGrounds === true,
+        spotlightId: entry.id,
+        showCard: entry.percentile === null,
+      },
+    })
+    announce(card?.entry ? 'Card updated.' : 'You’re in the crowd.')
+  }
+
+  function openConfirm(next: Confirm) {
+    setConfirmError('')
+    setConfirm(next)
+  }
+
+  function closeConfirm() {
+    confirmRef.current?.close()
+    setConfirm(null)
+  }
+
+  async function applyConfirm() {
+    if (!confirm || busy) return
+    setBusy(true)
+    setConfirmError('')
+    try {
+      if (confirm.action === 'remove') {
+        await request(`/api/entries/${encodeURIComponent(confirm.entry.id)}`, { method: 'DELETE' })
+        setMe(previous => ({ ...previous, entries: previous.entries.filter(entry => entry.id !== confirm.entry.id) }))
+        setRevision(current => current + 1)
+        announce('Card removed.')
+      } else {
+        await request(`/api/entries/${encodeURIComponent(confirm.id)}/report`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ reason: 'Please review this fan card.' }),
+        })
+        announce('Card reported.')
+      }
+      closeConfirm()
+    } catch (error) {
+      setConfirmError(error instanceof Error ? error.message : 'Could not complete the request.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const groundsProps = {
+    me, revision, onAdd: () => add(), onEnter: enterStage, onReady: restoreGroundsFocus,
+    onEdit: (entry: Entry) => add(undefined, entry),
+    onRemove: (entry: Entry) => openConfirm({ action: 'remove', entry }),
+  }
+
+  return (
+    <>
+      <div className="festival-shell" inert={isDiving} data-dive={dive?.phase} data-camera={dive?.camera ? '' : undefined} style={dive?.camera}>
+        {location.pathname !== '/' && <a className="skip-link" href="#main-content">Skip to festival</a>}
+        <Routes>
+          <Route path="/" element={<FestivalEntrance><Grounds key="grounds" personal={false} {...groundsProps} /></FestivalEntrance>} />
+          <Route path="/my-festival" element={<Grounds key="mine" personal {...groundsProps} />} />
+          <Route path="/stage/:artistId/2026" element={<StageView key={location.pathname} onBack={backToGrounds} me={me} revision={revision} onAdd={add} onSettled={stageSettled} onReport={id => openConfirm({ action: 'report', id })} announce={announce} />} />
+          <Route path="*" element={<main id="main-content" tabIndex={-1} className="stage-fallback"><h1>Stage not found</h1><Link to="/">Return to the festival grounds</Link></main>} />
+        </Routes>
+      </div>
+      {dive && <div className="stage-clouds" data-phase={dive.phase} aria-hidden="true">
+        <div className="cloud-bank cloud-bank-far" /><div className="cloud-bank cloud-bank-near" />
+      </div>}
+      <input ref={picker} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={event => {
+        const file = event.currentTarget.files?.[0]
+        event.currentTarget.value = ''
+        if (file) setCard({ artist: pendingArtist.current, initialFile: file })
+      }} />
+      {card && <Suspense fallback={null}>
+        <CardDialog initialFile={card.initialFile} name={me.name} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} />
+      </Suspense>}
+      {confirm && (
+        <dialog ref={confirmRef} className="confirm-dialog" aria-labelledby="confirm-title" onCancel={event => { event.preventDefault(); if (!busy) closeConfirm() }}>
+          <div className="confirm-heading">
+            <h2 id="confirm-title">{confirm.action === 'remove' ? 'Remove this card?' : 'Report this card?'}</h2>
+            <button className="icon-button" type="button" aria-label="Close" onClick={closeConfirm} disabled={busy}><X size={22} /></button>
+          </div>
+          <p>{confirm.action === 'remove' ? `Your spot at the ${confirm.entry.artistName} stage will be removed.` : 'This sends the card to the festival operator for review.'}</p>
+          {confirmError && <p className="inline-error" role="alert">{confirmError}</p>}
+          <div className="confirm-actions">
+            <button className="button button-outline" type="button" onClick={closeConfirm} disabled={busy}>Cancel</button>
+            <button className="button button-primary" type="button" onClick={() => void applyConfirm()} disabled={busy}>{busy ? 'Working…' : confirm.action === 'remove' ? 'Remove card' : 'Report card'}</button>
+          </div>
+        </dialog>
+      )}
+      <div className={toast ? 'toast is-visible' : 'toast'} role="status">{toast}</div>
+    </>
+  )
+}

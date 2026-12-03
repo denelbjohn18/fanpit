@@ -1,0 +1,31 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/api/:path((?!roll-call$).+)",
+      "destination": "/api/roll-call?__rollCallPath=/api/:path"
+    },
+    {
+      "source": "/stage/:artist/2026",
+      "destination": "/api/roll-call?__rollCallPath=/stage/:artist/2026"
+    },
+    {
+      "source": "/my-festival",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/assets/app.:extension(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    }
+  ]
+}

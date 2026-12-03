@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fan-roll-call",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-03",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*", "/stage/*"]
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "fan-roll-call",
+    // This ID lets Wrangler use a local database. Replace it with the real ID before deploying.
+    "database_id": "00000000-0000-0000-0000-000000000000"
+  }],
+  "observability": {
+    "enabled": true,
+    "traces": {"enabled": true, "head_sampling_rate": 0.05}
+  }
+}

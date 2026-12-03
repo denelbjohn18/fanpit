@@ -1,0 +1,197 @@
+@font-face {
+  font-family: 'Festival Display';
+  src: local('Burbank Big Condensed Black'), local('BurbankBigCondensed-Black'),
+    url('/fonts/passion-one-black-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+}
+
+.festival-drop {
+  --drop-distance: 108svh;
+  position: relative;
+  height: calc(100dvh + var(--drop-distance));
+  background: #21221e;
+}
+
+.festival-drop-landing { position: absolute; top: var(--drop-distance); height: 1px; }
+
+.festival-drop-camera {
+  --poster-exit: 0;
+  --drop-progress: 0;
+  --drop-fade: 0;
+  --sky-clear: 0;
+  --map-zoom: .5;
+  --map-chrome: 0;
+  position: sticky;
+  top: 0;
+  isolation: isolate;
+  height: 100dvh;
+  overflow: clip;
+  background: #21221e;
+}
+
+.festival-intro {
+  --poster-paper: #f3ead4;
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(110px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  isolation: isolate;
+  overflow: clip;
+  color: var(--poster-paper);
+  background:
+    radial-gradient(ellipse 37% 19% at 50% 100%, #141320ed 17%, transparent 100%),
+    radial-gradient(ellipse at 50% 43%, #171a1560, transparent 57%),
+    url('/festival-poster.webp') center bottom / cover no-repeat,
+    #171a15;
+  transform: translateY(calc(-20dvh * var(--poster-exit))) scale(calc(1 + .06 * var(--poster-exit)));
+  opacity: calc(1 - var(--poster-exit));
+}
+
+.intro-poster { width: min(100%, 70rem); text-align: center; }
+
+.intro-brand {
+  position: absolute;
+  inset: max(16px, env(safe-area-inset-top)) auto auto max(20px, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  font: 800 1.3rem/1 var(--display);
+  text-transform: uppercase;
+}
+
+.intro-poster h1 {
+  margin: 0;
+  font: 900 clamp(1.5rem, 3.3vw, 3rem)/.95 'Festival Display', Impact, var(--display);
+  letter-spacing: .012em;
+  text-transform: uppercase;
+  text-wrap: balance;
+  text-shadow: 2px 3px #151026;
+}
+
+.intro-poster h1 span {
+  display: block;
+  margin-top: .09em;
+  font-size: clamp(2.35rem, 11.9vw, 9.35rem);
+  line-height: .88;
+  letter-spacing: -.015em;
+  color: var(--wrapped-lavender);
+  text-shadow: .024em .033em #544281, .041em .058em #181427;
+}
+
+.intro-poster p {
+  max-width: 43ch;
+  margin: clamp(16px, 3vw, 30px) auto 0;
+  color: #f0eadc;
+  font: 500 clamp(1rem, 2vw, 1.24rem)/1.42 var(--body);
+  text-wrap: pretty;
+  text-shadow: 1px 2px #141711;
+}
+
+.intro-scroll-guide {
+  position: absolute;
+  bottom: max(19px, calc(env(safe-area-inset-bottom) + 12px));
+  justify-self: center;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-height: 54px;
+  padding-inline: 8px;
+  color: #f6f0fc;
+  font: 700 .9rem/1.2 var(--body);
+  text-decoration: none;
+  text-shadow: 1px 2px #141711;
+}
+.intro-scroll-guide svg { color: var(--acid); transition: transform .18s ease-out; }
+.intro-scroll-guide:hover svg { transform: translateY(3px); }
+
+.festival-drop-map {
+  height: 100%;
+  transform: scale(var(--map-zoom));
+}
+
+.festival-drop-map :is(.scene-controls, .moshpit-dock, .map-pan-hint, .festival-panel) {
+  opacity: var(--map-chrome);
+}
+
+.festival-drop-sky {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.festival-drop-haze {
+  position: absolute;
+  inset: 0;
+  opacity: calc(1 - var(--sky-clear));
+  background:
+    radial-gradient(ellipse 75% 62% at 25% 100%, #5a487c, transparent 86%),
+    radial-gradient(ellipse 61% 80% at 100% 76%, #4c5483, transparent 83%),
+    #252139;
+}
+
+.festival-cloud {
+  --bank-paper: #9280bc;
+  --bank-shadow: #34284f;
+  position: absolute;
+  width: max(122%, 780px);
+  top: 0;
+  left: 50%;
+  color: #24211c;
+  opacity: calc(1 - var(--drop-fade));
+}
+
+.festival-cloud-paper { fill: var(--bank-paper); stroke: #24211c; stroke-width: 4px; }
+.festival-cloud-shadow { fill: var(--bank-shadow); stroke: #24211c; stroke-width: 4px; }
+.festival-cloud-creases { fill: none; stroke: #24211c; stroke-linecap: round; stroke-width: 3px; opacity: .4; }
+
+.festival-cloud-far {
+  transform: translate3d(calc(-53% - 9vw * var(--drop-fade)), calc(43dvh - 92dvh * var(--drop-progress)), 0) rotate(-5deg);
+}
+
+.festival-cloud-middle {
+  --bank-paper: #a9b1d9;
+  --bank-shadow: #50477b;
+  transform: translate3d(calc(-61% - 26vw * var(--drop-fade)), calc(62dvh - 128dvh * var(--drop-progress)), 0) rotate(11deg);
+}
+
+.festival-cloud-near {
+  --bank-paper: #eee5c4;
+  --bank-shadow: #9e995b;
+  transform: translate3d(calc(-39% + 27vw * var(--drop-fade)), calc(80dvh - 164dvh * var(--drop-progress)), 0) rotate(-12deg);
+}
+
+@media (max-width: 540px) {
+  .festival-intro {
+    padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
+    background-image:
+      radial-gradient(ellipse 65% 20% at 50% 100%, #141320ee 19%, transparent 100%),
+      radial-gradient(ellipse 96% 24% at 50% 36%, #171a15b8 23%, transparent 86%),
+      url('/festival-poster.webp');
+    background-position: center, center, 9% bottom;
+    background-size: auto, auto, auto max(56%, 390px);
+  }
+  .intro-poster h1 { max-width: 22rem; margin-inline: auto; }
+  .intro-poster p { max-width: 30ch; }
+}
+
+@media (max-height: 530px) and (orientation: landscape) {
+  .festival-intro { padding-block: 35px 66px; }
+  .intro-poster h1 { font-size: clamp(1.25rem, 7vh, 2.4rem); }
+  .intro-poster h1 span { font-size: clamp(3rem, 19vh, 5.8rem); }
+  .intro-poster p { margin-top: 12px; }
+  .intro-scroll-guide { bottom: max(4px, env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .festival-drop { --drop-distance: 8px; }
+  .festival-intro, .festival-drop-map { transform: none; }
+  .festival-drop-sky { display: none; }
+}

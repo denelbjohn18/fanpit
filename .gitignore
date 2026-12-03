@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars*
+.env*
+public/ocr/
+worker/worker-configuration.d.ts
+.DS_Store
+.vercel
