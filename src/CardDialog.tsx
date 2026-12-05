@@ -32,7 +32,8 @@ function cleanArtistName(name: string) {
 
 export default function CardDialog({ name, artist, entry, initialFile, sharedStageId, onClose, onSaved }: CardDialogProps) {
   const [step, setStep] = useState<'upload' | 'reading' | 'review'>(entry ? 'review' : initialFile ? 'reading' : 'upload')
-  const [fanName, setFanName] = useState(entry?.name ?? name ?? '')
+  const [enteredName, setEnteredName] = useState<string>()
+  const fanName = enteredName ?? entry?.name ?? name ?? ''
   const [scan, setScan] = useState<ReadCard | null>(entry ?? null)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(0)
@@ -233,7 +234,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           </dl>
           <label>
             Display name
-            <input value={fanName} onChange={(event) => setFanName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving} />
+            <input value={fanName} onChange={(event) => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving} />
           </label>
           <p className="card-dialog__notice">Your display name and card stats appear on this artist’s stage.</p>
           {error && <p role="alert" className="card-dialog__error">{error}</p>}

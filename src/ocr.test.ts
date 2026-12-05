@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseCardText, parsePercentile, parseRank } from './ocr.ts'
+import { findCarouselDivider, parseCardText, parsePercentile, parseRank } from './ocr.ts'
 
 test('reads named fan values independently from the other trading-card stats', () => {
   const text = [
@@ -51,6 +51,23 @@ test('reads card stat labels when OCR squeezes letters together', () => {
   assert.deepEqual(parseCardText('Future\nTOPFAN %\n0.6%\nGLOBALFAN #\n1,260,919'), {
     artistName: 'Future', percentile: 0.6, rank: 1260919,
   })
+})
+
+test('finds the carousel card divider after a vertical shift and ignores shorter white details', () => {
+  const width = 20
+  const height = 24
+  const data = new Uint8ClampedArray(width * height * 4).fill(80)
+  const band: ImageData = { width, height, data, colorSpace: 'srgb' }
+  const paint = (row: number, columns: number, value: number) => {
+    data.fill(value, row * width * 4, (row * width + columns) * 4)
+  }
+  paint(5, 12, 220)
+  assert.equal(findCarouselDivider(band, 2), null)
+  paint(11, width, 160)
+  assert.equal(findCarouselDivider(band, 2), 11)
+  paint(11, width, 80)
+  paint(16, width, 160)
+  assert.equal(findCarouselDivider(band, 2), 16)
 })
 
 test('accepts localized numeric text without coercing unknown or negative values', () => {

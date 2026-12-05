@@ -8,6 +8,7 @@ export interface CardStats {
 
 const storyHeading = /^your\s+top\s+artist\s*$/im
 const exportHeading = /^my\s+(?:top|#\s*[1-5])\s+artist\s*$/im
+const carouselCaptions = /\btop\s*fan[^\n]*\bglobal\s*fan\b/i
 const percentileLabel = /\btop\s*(?:fans?\b(?:\s*percent(?:age)?)?|listeners?\b)\s*%?/i
 const rankLabel = /\bglobal\s*(?:fan|listener)\b\s*(?:#|no\.?|number|rank)?/i
 const otherLabel = /\b(?:listening\s+power|first\s+stream|tracks\s+played|days\s+listened|top\s+song|minutes\s+listened)\b/i
@@ -147,6 +148,50 @@ const shareCard: CardLayout = {
   rank: [0.367, 0.735, 0.66, 0.788],
 }
 
+export function findCarouselDivider({ data, width, height }: ImageData, gap: number): number | null {
+  const rowOffset = gap * width * 4
+  let bestRow = null
+  let bestCoverage = 0
+  for (let row = gap; row < height - gap; row++) {
+    let highlights = 0
+    for (let column = 0; column < width; column++) {
+      const green = (row * width + column) * 4 + 1
+      if (data[green] - Math.max(data[green - rowOffset], data[green + rowOffset]) > 24) highlights++
+    }
+    if (highlights > bestCoverage) {
+      bestCoverage = highlights
+      bestRow = row
+    }
+  }
+  return bestCoverage >= width * 0.8 ? bestRow : null
+}
+
+function carouselLayout(canvas: HTMLCanvasElement): (CardLayout & { captions: Crop }) | null {
+  const { width, height } = canvas
+  const ratio = width / height
+  if (ratio < 0.42 || ratio > 0.58) return null
+
+  // Anchor to the right half of the divider below the name so cropping follows shifts in the card's position.
+  const top = Math.round(height * 0.57)
+  const bandWidth = Math.round(width * 0.27)
+  const bandHeight = Math.round(height * 0.76) - top
+  if (bandWidth === 0 || bandHeight === 0) return null
+
+  const band = canvas.getContext('2d')!.getImageData(
+    Math.round(width * 0.49), top, bandWidth, bandHeight,
+  )
+  const row = findCarouselDivider(band, Math.max(2, Math.round(width * 0.005)))
+  if (row === null) return null
+
+  const divider = (top + row) / height
+  return {
+    artist: [0.132, divider - 0.298 * ratio, 0.775, divider - 0.002 * ratio],
+    captions: [0.132, divider + 0.027 * ratio, 0.663, divider + 0.061 * ratio],
+    percentile: [0.132, divider + 0.067 * ratio, 0.355, divider + 0.138 * ratio],
+    rank: [0.395, divider + 0.067 * ratio, 0.752, divider + 0.138 * ratio],
+  }
+}
+
 function cardCrop(
   source: HTMLCanvasElement,
   left: number,
@@ -239,15 +284,18 @@ export async function readCardImage(
       if (finished) await started.terminate()
       return started
     })
-    worker = await Promise.race([start, interruption])
+    const scanner = await Promise.race([start, interruption])
+    worker = scanner
     await Promise.race([
-      worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }),
+      scanner.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }),
       interruption,
     ])
-    const { data } = await Promise.race([worker.recognize(canvas, {}, { blocks: true }), interruption])
-    const parsed = parseCardText(data.text)
+    const { data } = await Promise.race([scanner.recognize(canvas, {}, { blocks: true }), interruption])
+    let parsed = parseCardText(data.text)
     const ratio = canvas.width / canvas.height
     const isStory = ratio >= 0.42 && ratio <= 0.6 && storyHeading.test(data.text)
+    const isExport = ratio >= 0.5 && ratio <= 0.62 && exportHeading.test(data.text)
+    const carousel = isStory || isExport ? null : carouselLayout(canvas)
     let layout: CardLayout
     if (isStory) {
       if (parsed.artistName && parsed.percentile !== null && parsed.rank !== null) return parsed
@@ -266,27 +314,40 @@ export async function readCardImage(
         rank: [Math.max(0.34, rankLeft - 0.016), captionBottom + 0.006 * ratio,
           Math.min(0.85, rankLeft + 0.278), captionBottom + 0.092 * ratio],
       }
-    } else if (ratio >= 0.5 && ratio <= 0.62 && exportHeading.test(data.text)) {
+    } else if (isExport) {
       layout = shareCard
+    } else if (carousel) {
+      layout = carousel
     } else return parsed
 
+    const readCrop = async (crop: Crop, contrast?: number) => {
+      const { data } = await Promise.race([scanner.recognize(cardCrop(canvas, ...crop, contrast)), interruption])
+      return data.text.trim()
+    }
     try {
-      await Promise.race([worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE }), interruption])
+      await Promise.race([scanner.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE }), interruption])
+      if (carousel) {
+        const captions = await readCrop(carousel.captions)
+        if (!carouselCaptions.test(captions)) return parsed
+        // Whole-screen text can include the music overlay and neighboring cards.
+        parsed = { artistName: null, percentile: null, rank: null }
+        await Promise.race([scanner.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK }), interruption])
+      }
       if (!isStory || !parsed.artistName) {
-        const artistCrop = cardCrop(canvas, ...layout.artist)
-        const name = (await Promise.race([worker.recognize(artistCrop), interruption])).data.text.trim()
-        if (/\p{L}/u.test(name)) parsed.artistName = name.replace(/\s+\|\s+/g, ' I ')
+        const name = await readCrop(layout.artist)
+        if (/\p{L}/u.test(name)) parsed.artistName = name.replace(/\s+\|\s+/g, ' I ').replace(/\s+/g, ' ')
       }
       if (!isStory || parsed.percentile === null || parsed.rank === null) {
-        await Promise.race([worker.setParameters({ tessedit_char_whitelist: "0123456789.,% '" }), interruption])
+        await Promise.race([
+          scanner.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: "0123456789.,% '" }),
+          interruption,
+        ])
         if (!isStory || parsed.percentile === null) {
-          const percentCrop = cardCrop(canvas, ...layout.percentile)
-          const text = (await Promise.race([worker.recognize(percentCrop), interruption])).data.text
+          const text = await readCrop(layout.percentile)
           if (text.includes('%')) parsed.percentile = parsePercentile(text) ?? parsed.percentile
         }
         if (!isStory || parsed.rank === null) {
-          const rankCrop = cardCrop(canvas, ...layout.rank, 0.79)
-          const text = (await Promise.race([worker.recognize(rankCrop), interruption])).data.text
+          const text = await readCrop(layout.rank, carousel ? undefined : 0.79)
           parsed.rank = parseRank(text) ?? parsed.rank
         }
       }
