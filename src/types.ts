@@ -13,6 +13,7 @@ export interface Entry {
   rank: number | null
   year: number
   createdAt: string
+  avatarIndex?: number
 }
 
 export interface Festival {

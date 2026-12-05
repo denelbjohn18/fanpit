@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fanRadius } from "./arena-art.ts";
-import { compareFans } from "./arena-ranking.ts";
+import { compareFans, rankCrowdFans } from "./arena-ranking.ts";
 import type { Entry } from "./types.ts";
 
 const base: Entry = {
@@ -27,4 +27,12 @@ test("shared percentages compare when only one artist card includes an exact ran
   assert.equal(compareFans({ ...base, percentile: null }, friend), null);
   assert.equal(compareFans(base, { ...friend, year: 2025 }), null);
   assert.equal(compareFans(base, { ...friend, artistId: "artist-two" }), null);
+});
+
+test("the crowd ranks by percentile and then by global rank, including rank-only cards", () => {
+  const rankOnly = { ...base, id: "rank-only", percentile: null, rank: 1 };
+  const lowerPercentile = { ...base, id: "lower", percentile: 0.1, rank: 5 };
+  const tie = { ...base, id: "tie", rank: 20 };
+  assert.deepEqual([rankOnly, tie, lowerPercentile, base].sort(rankCrowdFans).map(({ id }) => id),
+    ["ada", "tie", "lower", "rank-only"]);
 });

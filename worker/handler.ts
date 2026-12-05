@@ -11,8 +11,10 @@ const NO_ADDRESS_WRITE_LIMIT = 160;
 export const ARTIST_ID = /^[a-z0-9][a-z0-9-]{0,87}$/;
 const ENTRY_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UNSAFE_TEXT = /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+// The random browser session gives all its entries the same avatar, including older entries.
+const AVATAR_FIELD = "(instr('0123456789abcdef', substr(owner_hash, 1, 1)) - 1) & 7 AS avatarIndex";
 const ENTRY_FIELDS = `e.id, e.artist_id AS artistId, a.name AS artistName, e.name,
-  e.percentile, e.rank, e.year, e.created_at AS createdAt`;
+  e.percentile, e.rank, e.year, e.created_at AS createdAt, ${AVATAR_FIELD}`;
 const SORT_FIELDS = 'COALESCE(e.percentile, 101), COALESCE(e.rank, 1000000001), e.created_at, e.id';
 
 interface Entry {
@@ -24,6 +26,7 @@ interface Entry {
   rank: number | null;
   year: number;
   createdAt: string;
+  avatarIndex: number;
 }
 
 interface ArtistSummary {
@@ -258,7 +261,7 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
         name = excluded.name, percentile = excluded.percentile, rank = excluded.rank,
         updated_at = excluded.updated_at
       WHERE entries.hidden_at IS NULL
-      RETURNING id, artist_id AS artistId, name, percentile, rank, year, created_at AS createdAt`)
+      RETURNING id, artist_id AS artistId, name, percentile, rank, year, created_at AS createdAt, ${AVATAR_FIELD}`)
       .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now)
       .first<Omit<Entry, 'artistName'>>();
   } catch (error) {

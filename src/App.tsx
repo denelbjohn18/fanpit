@@ -26,8 +26,8 @@ const sampleFans = [
 function sampleStage(artist: Artist): Stage {
   const entries = sampleFans.map(([name, percentile, rank], index) => ({
     id: `${artist.id}-${index}`, artistId: artist.id, artistName: artist.name, name, percentile, rank,
-    year: 2026, createdAt: '2026-12-02T12:00:00.000Z',
-  })).sort((a, b) => (a.percentile ?? 101) - (b.percentile ?? 101))
+    year: 2026, createdAt: '2026-12-02T12:00:00.000Z', avatarIndex: (index + 1) % 8,
+  }))
   return { artist, entries, highlighted: [], nextCursor: null }
 }
 
@@ -60,26 +60,24 @@ function PanelNav() {
   </div>
 }
 
-function SceneControls({ open, onToggle, panelId, backTo, backLabel, onBack, artistName }: {
-  open: boolean, onToggle: () => void, panelId: 'lineup-panel' | 'stage-panel', backTo: string,
-  backLabel: string, onBack?: (event: MouseEvent<HTMLAnchorElement>) => void, artistName?: string,
+function SceneControls({ open, onToggle, backTo, backLabel }: {
+  open: boolean, onToggle: () => void, backTo: string, backLabel: string,
 }) {
   return <nav className="scene-controls" aria-label="Festival controls">
-    <Link className="scene-back" to={backTo} onClick={onBack} aria-label={backLabel}>
+    <Link className="scene-back" to={backTo} aria-label={backLabel}>
       <ArrowLeft size={20} aria-hidden="true" />
     </Link>
-    <button id="panel-toggle" className="scene-toggle" type="button" aria-controls={panelId} aria-expanded={open}
-      aria-label={!open && artistName ? `Crowd for ${artistName}` : undefined} onClick={() => {
+    <button id="panel-toggle" className="scene-toggle" type="button" aria-controls="lineup-panel" aria-expanded={open}
+      onClick={() => {
       onToggle()
       if (!open) window.requestAnimationFrame(() => {
-        const panel = document.getElementById(panelId)
+        const panel = document.getElementById('lineup-panel')
         const target = panel?.querySelector<HTMLElement>('[data-route-heading]') ?? panel?.querySelector('a')
         target?.focus()
       })
     }}>
       {open ? <X size={18} aria-hidden="true" /> : <List size={18} aria-hidden="true" />}
-      {open ? 'Close' : panelId === 'stage-panel' ? 'Crowd' : 'Lineup'}
-      {!open && artistName && <span className="scene-artist">{artistName}</span>}
+      {open ? 'Close' : 'Lineup'}
     </button>
   </nav>
 }
@@ -172,7 +170,7 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
 
   return (
     <main id="main-content" tabIndex={-1} className="festival-page page-grounds" data-panel-open={panelOpen} aria-label={personal ? 'My Festival' : 'Festival grounds'}>
-      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} panelId="lineup-panel" backTo="/#festival-intro" backLabel="Back to the festival entrance" />
+      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} backTo="/#festival-intro" backLabel="Back to the festival entrance" />
       <Venue stages={anchors} initialPan={location.state?.venuePan} onEnter={(event, artist, index) => onEnter(event, artist, index, index)} />
       <aside id="lineup-panel" className="festival-panel lineup-panel" data-open={panelOpen} inert={!panelOpen} aria-labelledby="festival-heading">
         <PanelNav />
@@ -396,7 +394,12 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
 
   return (
     <main id="main-content" tabIndex={-1} className="festival-page page-stage" data-panel-open={panelOpen} aria-label={currentStage?.artist.name ?? demoArtist?.name ?? 'Artist stage'} style={{ '--stage-color': color } as CSSProperties}>
-      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} panelId="stage-panel" backTo="/#grounds" backLabel="Back to the festival grounds" onBack={onBack} artistName={currentStage?.artist.name ?? demoArtist?.name} />
+      <nav className="scene-controls" aria-label="Festival controls">
+        <Link className="scene-back" to="/#grounds" aria-label="Back to the festival grounds" onClick={onBack}>
+          <ArrowLeft size={20} aria-hidden="true" />
+        </Link>
+        <h1 className="scene-toggle arena-crowd-title">Crowd</h1>
+      </nav>
       {currentStage ? (
         <Arena
           artist={currentStage.artist}
@@ -416,19 +419,14 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
           demo={demo}
           panelOpen={panelOpen}
           onPanelOpenChange={setPanelOpen}
-          panelHeader={<PanelNav />}
         />
-      ) : <>
-        <aside id="stage-panel" className="festival-panel" data-open={panelOpen} inert={!panelOpen}>
-          <PanelNav />
-        </aside>
+      ) : (
         <div className="stage-fallback">
-          <h1>{error ? 'Stage unavailable' : 'Opening the stage…'}</h1>
+          <h2>{error ? 'Stage unavailable' : 'Opening the stage…'}</h2>
           <div role="status">{error}</div>
           {error && <button className="button button-outline" type="button" onClick={() => { setError(''); setRetry(value => value + 1) }}>Try again</button>}
         </div>
-      </>}
-      <FindStageButton onClick={() => onAdd(own ? undefined : currentStage?.artist ?? demoArtist)} />
+      )}
     </main>
   )
 }

@@ -9,8 +9,8 @@ import { tursoDatabase } from './turso.ts';
 interface Result {
   name?: string | null;
   artists?: Array<{ id: string; name: string }>;
-  entries?: Array<{ id: string; name: string }>;
-  entry?: { id: string; artistId: string; rank: number; createdAt: string };
+  entries?: Array<{ id: string; name: string; avatarIndex: number }>;
+  entry?: { id: string; artistId: string; rank: number; createdAt: string; avatarIndex: number };
 }
 
 async function testDatabase() {
@@ -39,12 +39,16 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
     assert.ok(cookie);
     const first = (await original.json<Result>()).entry;
     assert.ok(first);
+    assert.ok(Number.isInteger(first.avatarIndex) && first.avatarIndex >= 0 && first.avatarIndex < 8);
 
     const results = await Promise.all(Array.from({ length: 6 }, (_, i) => post('/api/entries', {
       ...body, artistName: `Artist ${i}`,
     }, cookie)));
     assert.equal(results.filter((result) => result.status === 200).length, 4);
     assert.equal(results.filter((result) => result.status === 409).length, 2);
+    for (const result of results.filter((response) => response.ok)) {
+      assert.equal((await result.json<Result>()).entry?.avatarIndex, first.avatarIndex);
+    }
 
     const before = await handleApiRequest(new Request(`${origin}/api/me`, { headers: { cookie } }), db);
     const order = (await before.json<Result>()).entries?.map((entry) => entry.id);
@@ -54,10 +58,19 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
     assert.equal(corrected?.id, first.id);
     assert.equal(corrected?.createdAt, first.createdAt);
     assert.equal(corrected?.rank, 21);
+    assert.equal(corrected?.avatarIndex, first.avatarIndex);
     const after = await handleApiRequest(new Request(`${origin}/api/me`, { headers: { cookie } }), db);
     const festival = await after.json<Result>();
     assert.equal(festival.name, 'Changed Alias');
     assert.deepEqual(festival.entries?.map((entry) => entry.id), order);
+    assert.deepEqual([...new Set(festival.entries?.map((entry) => entry.avatarIndex))], [first.avatarIndex]);
+
+    const stageUrl = `${origin}/api/stage/${first.artistId}/2026?pins=${first.id}`;
+    const publicStage = await handleApiRequest(new Request(stageUrl), db);
+    const publicFan = (await publicStage.json<Result>()).entries?.find((entry) => entry.id === first.id);
+    assert.ok(publicFan);
+    assert.equal(publicFan.avatarIndex, first.avatarIndex);
+    assert.equal(Object.hasOwn(publicFan, 'owner_hash') || Object.hasOwn(publicFan, 'ownerHash'), false);
 
     const metadata = await stageMetadata(new URL(origin), db, first.artistId);
     assert.match(metadata ?? '', /Björk &amp; &lt;Friends&gt;/u);
@@ -70,7 +83,7 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
     assert.ok(strangerCookie);
     assert.equal((await post(report, { reason: 'Other' }, strangerCookie)).status, 200);
     await client.execute({ sql: 'UPDATE entries SET hidden_at = ? WHERE id = ?', args: ['test', first.id] });
-    const stage = await handleApiRequest(new Request(`${origin}/api/stage/${first.artistId}/2026?pins=${first.id}`), db);
+    const stage = await handleApiRequest(new Request(stageUrl), db);
     const hiddenStage = await stage.json<{ entries: unknown[]; highlighted: unknown[] }>();
     assert.deepEqual(hiddenStage.entries, []);
     assert.deepEqual(hiddenStage.highlighted, []);

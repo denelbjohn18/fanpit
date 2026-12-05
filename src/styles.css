@@ -169,10 +169,6 @@ a { color: inherit; }
 .scene-back { width: 44px; padding: 0; }
 .scene-back:hover, .scene-toggle:hover { background: #30332a; border-color: #777966; }
 .scene-back svg, .scene-toggle svg { flex: none; }
-.scene-artist {
-  overflow: hidden; text-overflow: ellipsis; max-width: min(200px, 45vw);
-  padding-left: 7px; border-left: 1px solid var(--edge); color: var(--muted);
-}
 
 .moshpit-dock {
   position: absolute; z-index: 6; inset-inline: 0; bottom: var(--bottom-edge);
@@ -209,10 +205,13 @@ a { color: inherit; }
 }
 .page-stage .stage-fallback {
   min-height: 0; position: absolute;
-  inset: var(--scene-top) var(--scene-right) var(--scene-bottom) var(--scene-left);
-  padding: 52px 12px var(--dock-clearance);
+  inset: 0;
+  padding: 64px 16px 24px;
+  color: #222520;
 }
 .stage-fallback .button { justify-self: center; }
+.page-stage .stage-fallback h2 { margin: 0; font: 800 2rem/1.1 var(--display); }
+.page-stage .stage-fallback .button { color: var(--paper); background: var(--panel); }
 .confirm-dialog {
   width: min(430px, calc(100vw - 28px)); border: 1px solid var(--edge); border-radius: 12px;
   background: var(--panel); color: var(--paper); padding: 1.2rem;
@@ -316,7 +315,6 @@ a { color: inherit; }
     position: absolute; right: var(--right-edge); top: var(--top-edge); z-index: 4;
     min-height: 44px; color: #303624; font-weight: 650; font-size: .78rem; pointer-events: none;
   }
-  .page-stage .stage-fallback { padding: 8px; }
 }
 @container (max-width: 540px) {
   .map-sign {

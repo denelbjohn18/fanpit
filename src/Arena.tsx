@@ -1,12 +1,16 @@
-import { ArrowUpRight, Flag, PushPin, ShareNetwork, X } from "@phosphor-icons/react";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { CaretDown, Flag, PushPin, ShareNetwork } from "@phosphor-icons/react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y, drawArena, fanRadius } from "./arena-art";
-import { compareFans } from "./arena-ranking";
+import { compareFans, rankCrowdFans } from "./arena-ranking";
+import { useArtistMedia } from "./artist-media";
+import { FanAvatar } from "./fan-avatar";
+import StageMusic from "./StageMusic";
+import StagePerformer from "./StagePerformer";
 import type { Entry } from "./types";
 import "./arena.css";
 
 type ArenaProps = {
-  artist: { id: string; name: string; count: number };
+  artist: { name: string };
   entries: Entry[];
   highlighted: Entry[];
   ownId?: string;
@@ -20,316 +24,222 @@ type ArenaProps = {
   onMore?: () => void;
   demo?: boolean;
   loadingMore?: boolean;
-  color?: string;
-  panelOpen?: boolean;
-  onPanelOpenChange?: (open: boolean) => void;
-  panelHeader?: ReactNode;
+  color: string;
+  panelOpen: boolean;
+  onPanelOpenChange: (open: boolean) => void;
 };
 
-type PositionedFan = {
-  entry: Entry;
-  x: number;
-  y: number;
-};
+type ArtView = { width: number; height: number; artWidth: number };
+type PositionedFan = { entry: Entry; x: number; y: number };
 
 const locale = typeof navigator === "undefined" ? "en" : navigator.language;
 const rankFormat = new Intl.NumberFormat(locale);
 const percentFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
-const MAX_MARKERS = 36;
 
-function initials(name: string) {
-  const words = name.trim().split(/\s+/);
-  return words.slice(0, 2).map((word) => Array.from(word)[0] ?? "").join("").toLocaleUpperCase() || "?";
-}
-
-function fanStatsDescription(fan: Entry) {
+function fanStats(fan: Entry) {
   return [
-    fan.percentile === null ? null : `top ${percentFormat.format(fan.percentile)}%`,
-    fan.rank === null ? null : `global fan #${rankFormat.format(fan.rank)}`,
-  ].filter(Boolean).join(", ");
+    fan.percentile === null ? null : `Top ${percentFormat.format(fan.percentile)}%`,
+    fan.rank === null ? null : `#${rankFormat.format(fan.rank)}`,
+  ].filter(Boolean).join(" · ");
 }
 
 function angleFor(id: string) {
   let seed = 2166136261;
   for (const letter of id) seed = Math.imul(seed ^ letter.codePointAt(0)!, 16777619);
-  return (seed >>> 0) / 4294967296 * 2 * Math.PI;
+  return (seed >>> 0) / 4294967296 * Math.PI * 2;
 }
 
-function positionFans(entries: Entry[], gap: number, reserved: ReadonlySet<string>): PositionedFan[] {
-  const position: PositionedFan[] = [];
+function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView): PositionedFan[] {
+  const positions: PositionedFan[] = [];
+  const unitsPerPixel = ARENA_WIDTH / view.artWidth;
+  const gap = 54 * unitsPerPixel;
+  const halfWidth = view.width * unitsPerPixel / 2;
+  const halfHeight = view.height * unitsPerPixel / 2;
   for (const entry of entries) {
-    if (entry.percentile === null) continue;
-    const radius = fanRadius(entry.percentile);
-    const startAngle = angleFor(entry.id);
-    let best: PositionedFan | undefined;
-    let bestDistance = -1;
+    const radius = entry.percentile === null ? 250 : fanRadius(entry.percentile) + 48;
+    const start = entry.id === ownId ? 2.4 : angleFor(entry.id);
     for (let slot = 0; slot < 72; slot++) {
-      const angle = startAngle + slot * 2.399963;
-      const x = ARENA_X + Math.cos(angle) * radius;
-      const y = ARENA_Y + Math.sin(angle) * radius;
-      const distance = position.reduce((nearest, fan) => Math.min(nearest, (x - fan.x) ** 2 + (y - fan.y) ** 2), Infinity);
-      if (distance > bestDistance) {
-        best = { entry, x, y };
-        bestDistance = distance;
-      }
-      if (distance >= gap ** 2) break;
+      const angle = start + slot * 2.399963;
+      const dx = Math.cos(angle) * radius;
+      const dy = Math.sin(angle) * radius * .78;
+      const x = ARENA_X + dx;
+      const y = ARENA_Y + dy;
+      if (Math.abs(dx) + gap / 2 > halfWidth || Math.abs(dy) + gap > halfHeight) continue;
+      if (Math.abs(dx) < 160 && y > 215 && y < 455) continue;
+      if (Math.abs(dx) < 144 * unitsPerPixel && y > 396 && y < 412 + 2 * gap) continue;
+      if (positions.some(fan => (x - fan.x) ** 2 + (y - fan.y) ** 2 < gap ** 2)) continue;
+      positions.push({ entry, x, y });
+      break;
     }
-    if (best && (bestDistance >= gap ** 2 || reserved.has(entry.id))) position.push(best);
   }
-  return position;
-}
-
-function twoFanResult(left: Entry, right: Entry) {
-  const result = compareFans(left, right);
-  if (!result) return "These cards show different rank stats.";
-  return result.leader ? `${result.leader.name} leads on ${result.stat}.` : `Tied on ${result.stat}.`;
-}
-
-function FanStats({ fan }: { fan: Entry }) {
-  return (
-    <dl className="arena-fan-stats">
-      <div>
-        <dt>Top fan</dt>
-        <dd>{fan.percentile === null ? "—" : `${percentFormat.format(fan.percentile)}%`}</dd>
-      </div>
-      <div>
-        <dt>Global rank</dt>
-        <dd>{fan.rank === null ? "—" : `#${rankFormat.format(fan.rank)}`}</dd>
-      </div>
-    </dl>
-  );
+  return positions;
 }
 
 export default function Arena({
   artist, entries, highlighted, ownId, spotlightId, revision, pins, onPin, onShare, onEdit, onReport, onMore,
-  demo = false, loadingMore = false, color = "#d9ed6e", panelOpen, onPanelOpenChange, panelHeader,
+  demo = false, loadingMore = false, color, panelOpen, onPanelOpenChange,
 }: ArenaProps) {
+  const scene = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const art = useRef<HTMLDivElement>(null);
-  const detailHeading = useRef<HTMLHeadingElement>(null);
-  const rosterHeading = useRef<HTMLHeadingElement>(null);
-  const detailTrigger = useRef<HTMLButtonElement>(null);
-  const [artWidth, setArtWidth] = useState(ARENA_WIDTH);
-  const [selectedId, setSelectedId] = useState<string | null | undefined>();
-  const [hoveredId, setHoveredId] = useState<string>();
-  const allEntries = new Map([...highlighted, ...entries].map((entry) => [entry.id, entry]));
-  const getFan = (id: string | null | undefined) => id ? allEntries.get(id) : undefined;
-  const active = selectedId === undefined ? getFan(spotlightId) ?? getFan(pins[0]) ?? getFan(ownId) : getFan(selectedId);
-  const pinned = pins.flatMap((id) => {
-    const entry = getFan(id);
+  const [view, setView] = useState<ArtView>();
+  const [selectedId, setSelectedId] = useState<string | null>(spotlightId ?? pins[0] ?? null);
+  const media = useArtistMedia(artist.name);
+
+  const fans = new Map([...highlighted, ...entries].map(entry => [entry.id, entry]));
+  const ranked = [...fans.values()].sort(rankCrowdFans);
+  const pinned = pins.flatMap(id => {
+    const entry = fans.get(id);
     return entry ? [entry] : [];
   });
-  const priority = [ownId, ...pins].flatMap((id) => {
-    const entry = getFan(id);
+  const markerIds = [...new Set([ownId, spotlightId, ...pins, ...ranked.slice(0, 2).map(fan => fan.id)])];
+  const markers = markerIds.flatMap(id => {
+    const entry = id ? fans.get(id) : undefined;
     return entry ? [entry] : [];
   });
-  const visibleFans = [...new Map([...priority, ...entries].map((entry) => [entry.id, entry])).values()];
-  // Marker buttons are 44 CSS pixels regardless of the art's responsive scale.
-  const markerGap = 44 * ARENA_WIDTH / artWidth;
-  const positioned = positionFans(
-    visibleFans.filter((entry) => entry.percentile !== null).slice(0, MAX_MARKERS),
-    markerGap,
-    new Set(priority.map((entry) => entry.id)),
-  );
-  const hoverPosition = positioned.find((fan) => fan.entry.id === hoveredId);
+  const positioned = view ? positionFans(markers, ownId, view) : [];
+  const comparison = pinned.length === 2 ? compareFans(pinned[0], pinned[1]) : null;
 
   useLayoutEffect(() => {
     if (spotlightId) setSelectedId(spotlightId);
   }, [spotlightId, revision]);
 
-  useEffect(() => {
-    if (canvas.current) drawArena(canvas.current, color);
+  useLayoutEffect(() => {
+    const field = scene.current;
+    const drawing = canvas.current;
+    const overlay = art.current;
+    if (!field || !drawing || !overlay) return;
+
+    let previous: ArtView | undefined;
+    function paint() {
+      if (!field || !drawing || !overlay) return;
+      const next = { width: field.clientWidth, height: field.clientHeight, artWidth: overlay.offsetWidth };
+      if (!next.width || !next.height || !next.artWidth) return;
+      if (previous?.width === next.width && previous.height === next.height && previous.artWidth === next.artWidth) return;
+      previous = next;
+      const density = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(3_000_000 / (next.width * next.height)));
+      drawing.width = Math.round(next.width * density);
+      drawing.height = Math.round(next.height * density);
+      drawArena(drawing, color, next);
+      setView(next);
+    }
+
+    paint();
+    const observer = new ResizeObserver(paint);
+    observer.observe(field);
+    return () => observer.disconnect();
   }, [color]);
 
-  useLayoutEffect(() => {
-    const node = art.current;
-    if (!node) return;
-    const update = (width: number) => { if (width > 0) setArtWidth(width); };
-    update(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  function select(id: string, trigger: HTMLButtonElement) {
-    detailTrigger.current = trigger;
-    setHoveredId(undefined);
+  function selectMarker(id: string) {
     setSelectedId(id);
-    onPanelOpenChange?.(true);
-    window.requestAnimationFrame(() => detailHeading.current?.focus());
-  }
-
-  function closeDetail() {
-    setSelectedId(null);
-    window.requestAnimationFrame(() => {
-      const trigger = detailTrigger.current;
-      if (trigger?.isConnected) trigger.focus();
-      else rosterHeading.current?.focus();
-    });
+    onPanelOpenChange(true);
+    window.requestAnimationFrame(() => document.getElementById(`arena-fan-${id}`)?.focus());
   }
 
   return (
-    <section className="arena-page" style={{ "--arena-color": color } as CSSProperties}>
-      <div className="arena-scene">
+    <section className="arena-page" style={{ "--arena-color": color } as CSSProperties} aria-label={`${artist.name} stage`}>
+      <div className="arena-scene" ref={scene}>
+        <canvas className="arena-field" ref={canvas} aria-hidden="true" />
         <div className="arena-art" ref={art}>
-          <canvas ref={canvas} width={ARENA_WIDTH * 2} height={ARENA_HEIGHT * 2} aria-hidden="true" />
+          <StagePerformer portrait={media.portrait} />
           <div className="arena-markers" role="group" aria-label="Fan positions">
             {positioned.map(({ entry, x, y }) => {
               const isOwn = ownId === entry.id;
-              const isPinned = pins.includes(entry.id);
-              const label = `${entry.name}, ${fanStatsDescription(entry)}${isOwn ? ", your spot" : ""}`;
               return (
                 <button
                   key={entry.id}
                   type="button"
-                  className={`arena-marker${isOwn ? " is-you" : ""}${isPinned ? " is-pinned" : ""}`}
-                  aria-label={label}
-                  aria-pressed={active?.id === entry.id}
+                  className={`arena-marker${isOwn ? " is-you" : ""}`}
+                  aria-label={`${entry.name}${isOwn ? " (you)" : ""}, ${fanStats(entry)}`}
+                  aria-controls="stage-panel"
                   style={{ left: `${x / ARENA_WIDTH * 100}%`, top: `${y / ARENA_HEIGHT * 100}%` }}
-                  onMouseEnter={() => setHoveredId(entry.id)}
-                  onMouseLeave={() => setHoveredId(undefined)}
-                  onFocus={() => setHoveredId(entry.id)}
-                  onBlur={() => setHoveredId(undefined)}
-                  onClick={(event) => select(entry.id, event.currentTarget)}
+                  onClick={() => selectMarker(entry.id)}
                 >
-                  <span className="arena-marker-initials">{initials(entry.name)}</span>
-                  {isOwn && <small aria-hidden="true">You</small>}
+                  <FanAvatar fan={entry} />
+                  <small aria-hidden="true">{isOwn ? "You" : entry.name}</small>
                 </button>
               );
             })}
-            {hoverPosition && (
-              <div
-                className="arena-spot-tip"
-                aria-hidden="true"
-                style={{
-                  left: `${hoverPosition.x / ARENA_WIDTH * 100}%`,
-                  top: `${hoverPosition.y / ARENA_HEIGHT * 100}%`,
-                }}
-              >
-                <b>{hoverPosition.entry.name}</b>
-                <span>Top {percentFormat.format(hoverPosition.entry.percentile!)}%</span>
-              </div>
-            )}
+          </div>
+          <div className="arena-stage-music">
+            <StageMusic media={media} artistName={artist.name} />
           </div>
         </div>
       </div>
 
-      <aside id="stage-panel" className="festival-panel arena-panel" data-open={Boolean(panelOpen)} inert={!panelOpen} aria-label="Artist stage">
-        {panelHeader}
-        <div className="panel-body">
-          <header className="arena-title">
-            <p className="arena-kicker"><span />{demo ? "Sample crowd" : "Artist stage"}</p>
-            <h1 tabIndex={-1} data-route-heading>{artist.name}</h1>
-            <p className="arena-count">{rankFormat.format(artist.count)} {artist.count === 1 ? "fan" : "fans"} in the crowd</p>
-            {!demo && (
-              <div className="arena-actions">
-                <button className="arena-action" type="button" onClick={() => onShare("spot")}>
-                  <ShareNetwork size={17} aria-hidden="true" />
-                  {ownId ? "Share my spot" : "Share stage"}
-                </button>
-                {onEdit && <button className="arena-action" type="button" onClick={onEdit}>Edit your card</button>}
-              </div>
-            )}
-          </header>
-
-          {active && (
-            <section className="arena-details" aria-labelledby="fan-card-heading">
-              <div className="arena-person">
-                <span className="arena-initial-badge" aria-hidden="true">{initials(active.name)}</span>
-                <div>
-                  <h2 id="fan-card-heading" tabIndex={-1} ref={detailHeading}>{active.name}</h2>
-                  <p>{active.id === ownId ? "Your card" : demo ? "Sample card" : "Fan-submitted card"}</p>
-                </div>
-                <button className="arena-icon-button" type="button" aria-label="Close fan details" onClick={closeDetail}>
-                  <X size={17} aria-hidden="true" />
-                </button>
-              </div>
-              <FanStats fan={active} />
-              <div className="arena-actions">
-                <button
-                  className="arena-action"
-                  type="button"
-                  aria-pressed={pins.includes(active.id)}
-                  disabled={pins.length >= 5 && !pins.includes(active.id)}
-                  onClick={() => onPin(active.id)}
-                >
-                  <PushPin size={16} aria-hidden="true" />
-                  {pins.includes(active.id) ? "Unpin" : "Pin to compare"}
-                </button>
-                {!demo && active.id !== ownId && (
-                  <button className="arena-quiet" type="button" onClick={() => onReport(active.id)}>
-                    <Flag size={15} aria-hidden="true" /> Report
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-
+      <aside className="arena-leaderboard" data-open={panelOpen} aria-label="Fan rankings">
+        <h2>
+          <button id="panel-toggle" className="arena-panel-toggle" type="button" aria-controls="stage-panel"
+            aria-expanded={panelOpen} onClick={() => onPanelOpenChange(!panelOpen)}>
+            check your croud
+            <CaretDown size={16} weight="bold" aria-hidden="true" />
+          </button>
+        </h2>
+        <div id="stage-panel" className="arena-leaderboard-body" hidden={!panelOpen}>
           {pinned.length > 0 && (
-            <section className="arena-compare" aria-labelledby="compare-heading">
-              <div className="arena-section-head">
-                <h2 id="compare-heading">Compare fans</h2>
-                {!demo && (
-                  <button className="arena-quiet" type="button" onClick={() => onShare("comparison")}>
-                    <ShareNetwork size={17} aria-hidden="true" /> Share
-                  </button>
-                )}
-              </div>
-              <ul className="arena-fan-list">
-                {pinned.map((fan) => (
-                  <li key={fan.id}>
-                    <button className="arena-fan-row" type="button" onClick={(event) => select(fan.id, event.currentTarget)}>
-                      <span className="arena-initial-badge" aria-hidden="true">{initials(fan.name)}</span>
-                      <span><b>{fan.name}</b><small>{fanStatsDescription(fan)}</small></span>
-                    </button>
-                    <button className="arena-icon-button" type="button" aria-label={`Remove ${fan.name} from comparison`} onClick={() => onPin(fan.id)}>
-                      <X size={17} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
+            <section className="arena-pinned" aria-label="Pinned fans">
+              <h3>Pinned fans</h3>
+              <ul>
+                {pinned.map(fan => <li key={fan.id}><b>{fan.name}</b><span>{fanStats(fan)}</span></li>)}
               </ul>
-              {pinned.length === 2 && <p className="arena-compare-result">{twoFanResult(pinned[0], pinned[1])}</p>}
+              {pinned.length === 2 && (
+                <p className="arena-list-note">
+                  {comparison
+                    ? comparison.leader ? `${comparison.leader.name} leads on ${comparison.stat}.` : `Tied on ${comparison.stat}.`
+                    : "These cards show different rank stats."}
+                </p>
+              )}
+              {!demo && <button className="arena-action" type="button" onClick={() => onShare("comparison")}>Share comparison</button>}
             </section>
           )}
-
-          <section className="arena-roster" aria-labelledby="arena-roster-heading">
-            <h2 id="arena-roster-heading" tabIndex={-1} ref={rosterHeading}>Fan cards</h2>
-            {visibleFans.length ? (
-              <>
-                {positioned.length > 0 && <p className="arena-legend">Closer to the stage means a higher top-fan tier.</p>}
-                <ul className="arena-fan-list">
-                  {visibleFans.map((fan) => {
-                    const isPinned = pins.includes(fan.id);
-                    return (
-                      <li key={fan.id}>
-                        <button className="arena-fan-row" onClick={(event) => select(fan.id, event.currentTarget)} type="button">
-                          <span className="arena-initial-badge" aria-hidden="true">{initials(fan.name)}</span>
-                          <span>
-                            <b>{fan.name}{fan.id === ownId ? " (you)" : ""}</b>
-                            <small>{fanStatsDescription(fan)}</small>
-                          </span>
-                          <ArrowUpRight size={15} aria-hidden="true" />
+          {ranked.length ? (
+            <ol className="arena-fan-list" role="list">
+              {ranked.map(fan => {
+                const isOwn = fan.id === ownId;
+                const isPinned = pins.includes(fan.id);
+                const expanded = selectedId === fan.id;
+                return (
+                  <li key={fan.id} className={isOwn ? "is-you" : undefined}>
+                    <button type="button" id={`arena-fan-${fan.id}`} className="arena-fan-row" aria-expanded={expanded}
+                      onClick={() => setSelectedId(expanded ? null : fan.id)}>
+                      <FanAvatar fan={fan} />
+                      <span>
+                        <b>{fan.name}{isOwn ? " (you)" : ""}</b>
+                        <small>{fanStats(fan)}</small>
+                      </span>
+                      {isPinned && <PushPin size={14} weight="fill" aria-label="Pinned" />}
+                    </button>
+                    {expanded && (
+                      <div className="arena-fan-actions">
+                        <button type="button" className="arena-action" aria-pressed={isPinned}
+                          disabled={pins.length >= 5 && !isPinned} onClick={() => onPin(fan.id)}>
+                          {isPinned ? "Unpin" : "Pin to compare"}
                         </button>
-                        <button
-                          className="arena-icon-button"
-                          aria-pressed={isPinned}
-                          aria-label={isPinned ? `Unpin ${fan.name}` : `Pin ${fan.name}`}
-                          type="button"
-                          disabled={pins.length >= 5 && !isPinned}
-                          onClick={() => onPin(fan.id)}
-                        ><PushPin size={17} weight={isPinned ? "fill" : "regular"} aria-hidden="true" /></button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            ) : <p className="arena-legend">Be the first fan in this crowd.</p>}
-            {onMore && (
-              <button className="arena-action arena-more" type="button" onClick={onMore} disabled={loadingMore}>
-                {loadingMore ? "Loading…" : "Load more fans"}
+                        {!demo && isOwn && onEdit && <button className="arena-action" type="button" onClick={onEdit}>Edit card</button>}
+                        {!demo && !isOwn && (
+                          <button className="arena-action" type="button" onClick={() => onReport(fan.id)}>
+                            <Flag size={14} aria-hidden="true" /> Report
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : <p className="arena-list-note">Be the first fan in this crowd.</p>}
+          {onMore && (
+            <button className="arena-action arena-more" type="button" onClick={onMore} disabled={loadingMore}>
+              {loadingMore ? "Loading…" : "Load more fans"}
+            </button>
+          )}
+          {!demo && (
+            <footer className="arena-leaderboard-footer">
+              <button className="arena-action" type="button" onClick={() => onShare("spot")}>
+                <ShareNetwork size={15} aria-hidden="true" /> {ownId ? "Share my spot" : "Share stage"}
               </button>
-            )}
-          </section>
+            </footer>
+          )}
         </div>
       </aside>
     </section>
