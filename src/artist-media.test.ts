@@ -1,23 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadArtistPortrait, loadArtistTrack } from './artist-media.ts'
+import { loadArtistPortrait } from './artist-media.ts'
+import { spotifyStagePath } from './stage-media-picks.ts'
 
-test('finds a song for the exact artist and uses the official track player', async context => {
-  context.mock.method(globalThis, 'fetch', async (input: URL) => {
-    if (input.pathname === '/search') return Response.json({ results: [
-      { artistId: 2, artistName: 'Radio Head' }, { artistId: 1, artistName: 'Radiohead' },
-    ] })
-    assert.equal(input.searchParams.get('id'), '1')
-    return Response.json({ results: [
-      { artistId: 2, artistName: 'Radio Head', trackName: 'Other artist', trackViewUrl: 'https://music.apple.com/us/song/123' },
-      { artistId: 1, artistName: 'Radiohead', trackName: 'Wrong host', trackViewUrl: 'https://example.com/us/song/456' },
-      { artistId: 1, artistName: 'Radiohead', trackName: 'Creep', trackViewUrl: 'https://music.apple.com/us/album/pablo-honey/1097862703?i=1097862760&uo=4' },
-    ] })
-  })
+test('uses the selected Spotify tracks on the Future and Playboi Carti stages', () => {
+  assert.equal(spotifyStagePath({ name: 'Future' }), 'track/0VgkVdmE4gld66l8iyGjgx')
+  assert.equal(spotifyStagePath({ name: 'playboi carti' }), 'track/1e1JKLEDKP7hEQzJfNAgPl')
+})
 
-  const track = await loadArtistTrack('Radiohead', new AbortController().signal)
-  assert.equal(track?.title, 'Creep')
-  assert.equal(track.embedUrl, 'https://embed.music.apple.com/us/album/pablo-honey/1097862703?i=1097862760')
+test('uses a linked Spotify artist and declines to guess when the stage has no valid ID', () => {
+  assert.equal(spotifyStagePath({ name: 'Radiohead', spotifyId: '4Z8W4fKeB5YxbusRsdQVPb' }), 'artist/4Z8W4fKeB5YxbusRsdQVPb')
+  assert.equal(spotifyStagePath({ name: 'Radiohead', spotifyId: 'invalid' }), null)
+  assert.equal(spotifyStagePath({ name: 'Radiohead' }), null)
 })
 
 test('does not guess a licensed portrait for an ambiguous artist title', async context => {

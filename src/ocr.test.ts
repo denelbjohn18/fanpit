@@ -38,6 +38,21 @@ test('reads the two neighboring export labels and skips the personal top-artist 
   )
 })
 
+test('does not infer a story card artist from the phone status bar or song overlay', () => {
+  const text = [
+    '10:04', 'oll 56+', 'anta - Drake, Future, Molly Santana', 'Your top artist',
+    'You spent 1,698 minutes with them, which', 'makes you a top 0.6% global fan.',
+    'uture', 'GLOBALFAN #', 'ToP FANS =', 'Next',
+  ].join('\n')
+  assert.deepEqual(parseCardText(text), { artistName: null, percentile: 0.6, rank: null })
+})
+
+test('reads card stat labels when OCR squeezes letters together', () => {
+  assert.deepEqual(parseCardText('Future\nTOPFAN %\n0.6%\nGLOBALFAN #\n1,260,919'), {
+    artistName: 'Future', percentile: 0.6, rank: 1260919,
+  })
+})
+
 test('accepts localized numeric text without coercing unknown or negative values', () => {
   assert.equal(parseRank('#١٬٣٠٢'), 1302)
   assert.equal(parsePercentile('０，００５％'), 0.005)

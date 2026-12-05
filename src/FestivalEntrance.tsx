@@ -157,7 +157,7 @@ export default function FestivalEntrance({ children }: { children: ReactNode }) 
             <CloudBank layer="near" />
           </div>
           <section id="festival-intro" ref={intro} tabIndex={-1} className="festival-intro" aria-labelledby="festival-intro-heading">
-            <div className="intro-brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span> Fan Roll Call</div>
+            <div className="intro-brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span> fanPit</div>
             <div className="intro-poster">
               <h1 id="festival-intro-heading">
                 Your Wrapped top artists just became a <span>festival lineup</span>

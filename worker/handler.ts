@@ -1,3 +1,4 @@
+import { shareOrigin } from '../src/site-origin.ts';
 import type { SqlDatabase } from './database.ts';
 
 const YEAR = 2026;
@@ -15,6 +16,7 @@ const UNSAFE_TEXT = /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 const AVATAR_FIELD = "(instr('0123456789abcdef', substr(owner_hash, 1, 1)) - 1) & 7 AS avatarIndex";
 const ENTRY_FIELDS = `e.id, e.artist_id AS artistId, a.name AS artistName, e.name,
   e.percentile, e.rank, e.year, e.created_at AS createdAt, ${AVATAR_FIELD}`;
+const RETURNED_ENTRY_FIELDS = `id, artist_id AS artistId, name, percentile, rank, year, created_at AS createdAt, ${AVATAR_FIELD}`;
 const SORT_FIELDS = 'COALESCE(e.percentile, 101), COALESCE(e.rank, 1000000001), e.created_at, e.id';
 
 interface Entry {
@@ -33,6 +35,7 @@ interface ArtistSummary {
   id: string;
   name: string;
   count: number;
+  spotifyId?: string | null;
 }
 
 interface ArtistRecord {
@@ -108,7 +111,7 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 function requireSameOrigin(request: Request, url: URL) {
   const origin = request.headers.get('origin');
   if ((origin && origin !== url.origin) || request.headers.get('sec-fetch-site') === 'cross-site') {
-    throw new RequestError(403, 'Make this change from Fan Roll Call.');
+    throw new RequestError(403, 'Make this change from fanPit.');
   }
 }
 
@@ -261,7 +264,7 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
         name = excluded.name, percentile = excluded.percentile, rank = excluded.rank,
         updated_at = excluded.updated_at
       WHERE entries.hidden_at IS NULL
-      RETURNING id, artist_id AS artistId, name, percentile, rank, year, created_at AS createdAt, ${AVATAR_FIELD}`)
+      RETURNING ${RETURNED_ENTRY_FIELDS}`)
       .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now)
       .first<Omit<Entry, 'artistName'>>();
   } catch (error) {
@@ -274,6 +277,32 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
   console.info(JSON.stringify({ event: 'card_published', fromSharedStage: body.sharedStageId === artist.id }));
   const response = json({ entry: { ...entry, artistName: artist.name } });
   return existingSession ? response : setSession(response, token, url);
+}
+
+async function editEntry(request: Request, db: SqlDatabase, id: string) {
+  const token = session(request);
+  if (!token) throw new RequestError(404, 'Entry not found.');
+  const owner = [id, await hashToken(token), YEAR] as const;
+  const ownedEntry = 'id = ? AND owner_hash = ? AND year = ? AND hidden_at IS NULL';
+  const existing = await db.prepare(`SELECT id FROM entries WHERE ${ownedEntry}`).bind(...owner).first();
+  if (!existing) throw new RequestError(404, 'Entry not found.');
+
+  const claim = parseClaim(await readJson(request));
+  const artist = await resolveArtist(db, claim.artistName, claim.artistId, claim.spotifyId);
+  let entry: Omit<Entry, 'artistName'> | null;
+  try {
+    entry = await db.prepare(`UPDATE entries SET artist_id = ?, name = ?, percentile = ?, rank = ?, updated_at = ?
+      WHERE ${ownedEntry} RETURNING ${RETURNED_ENTRY_FIELDS}`)
+      .bind(artist.id, claim.name, claim.percentile, claim.rank, new Date().toISOString(), ...owner)
+      .first<Omit<Entry, 'artistName'>>();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('UNIQUE constraint failed: entries.owner_hash, entries.artist_id, entries.year')) {
+      throw new RequestError(409, 'You already have a card for this artist.');
+    }
+    throw error;
+  }
+  if (!entry) throw new RequestError(404, 'Entry not found.');
+  return json({ entry: { ...entry, artistName: artist.name } });
 }
 
 async function getMe(request: Request, db: SqlDatabase) {
@@ -306,7 +335,7 @@ async function getArtists(url: URL, db: SqlDatabase) {
 }
 
 function getArtist(db: SqlDatabase, artistId: string) {
-  return db.prepare(`SELECT a.id, a.name, COUNT(e.id) AS count FROM artists a
+  return db.prepare(`SELECT a.id, a.name, a.spotify_id AS spotifyId, COUNT(e.id) AS count FROM artists a
     LEFT JOIN entries e ON e.artist_id = a.id AND e.year = ? AND e.hidden_at IS NULL
     WHERE a.id = ? GROUP BY a.id`).bind(YEAR, artistId).first<ArtistSummary>();
 }
@@ -347,11 +376,12 @@ async function getStage(url: URL, db: SqlDatabase, artistId: string) {
     : null;
   const [artist, page, pinned] = await Promise.all([getArtist(db, artistId), list.all<Entry>(), highlighted]);
   if (!artist) throw new RequestError(404, 'Artist stage not found.');
+  const { spotifyId, ...stageArtist } = artist;
   const entries = page.results.slice(0, PAGE_SIZE);
   const nextCursor = page.results.length > PAGE_SIZE ? cursorFor(entries[entries.length - 1]) : null;
   const records = pinned?.results ?? [];
   records.sort((first, second) => pins.indexOf(first.id) - pins.indexOf(second.id));
-  return json({ artist, entries, nextCursor, highlighted: records });
+  return json({ artist: spotifyId ? { ...stageArtist, spotifyId } : stageArtist, entries, nextCursor, highlighted: records });
 }
 
 async function deleteEntry(request: Request, db: SqlDatabase, id: string) {
@@ -396,10 +426,11 @@ export async function stageMetadata(url: URL, db: SqlDatabase, artistId: string)
     return null;
   }
   if (!artist) return null;
-  const title = escapeHtml(`${artist.name} Stage | Fan Roll Call`);
+  const title = escapeHtml(`${artist.name} Stage | fanPit`);
   const description = escapeHtml(`See the ${artist.name} fans on the 2026 stage and add your Wrapped rank.`);
-  const canonical = escapeHtml(new URL(`/stage/${artist.id}/2026`, url.origin).href);
-  const image = escapeHtml(new URL('/share.png', url.origin).href);
+  const origin = shareOrigin(url.origin);
+  const canonical = escapeHtml(new URL(`/stage/${artist.id}/2026`, origin).href);
+  const image = escapeHtml(new URL('/share.png', origin).href);
   return `<title>${title}</title><link rel="canonical" href="${canonical}">
     <meta name="description" content="${description}">
     <meta property="og:title" content="${title}"><meta property="og:description" content="${description}">
@@ -438,6 +469,11 @@ export async function handleApiRequest(
     }
     const entry = /^\/api\/entries\/([0-9a-f-]+)(\/report)?$/.exec(pathname);
     if (entry && ENTRY_ID.test(entry[1])) {
+      if (method === 'PATCH' && !entry[2]) {
+        requireSameOrigin(request, url);
+        await allowWrite(request, url, db, remoteAddress);
+        return await editEntry(request, db, entry[1]);
+      }
       if (method === 'DELETE' && !entry[2]) {
         requireSameOrigin(request, url);
         await allowWrite(request, url, db, remoteAddress);

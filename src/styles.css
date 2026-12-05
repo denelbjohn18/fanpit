@@ -7,8 +7,10 @@
   --acid: #e5f77d;
   --wrapped-green: #1ed760;
   --wrapped-lavender: #d5c3ff;
+  --wrapped-foil: linear-gradient(110deg, #a996e9 0%, #e8ddfb 28%, #edf3d7 58%, #c3f0d6 75%, #b5a5e7 100%);
   --edge: #47483e;
   --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --festival-display: 'Festival Display', Impact, var(--display);
   --body: 'Barlow', system-ui, sans-serif;
   --gutter: 24px;
   --panel-width: clamp(232px, 34vw, 320px);
@@ -72,23 +74,33 @@ a { color: inherit; }
 .map-sign {
   --stage-color: var(--acid);
   position: absolute; z-index: 1; transform: translate(-50%, -50%);
-  min-height: 44px; padding: 5px 9px 5px 6px; max-width: min(26%, 230px);
-  border: 1px solid #686859; border-radius: 7px;
-  background: #20221d; color: var(--paper); box-shadow: 0 4px 0 #171912a8;
-  display: flex; align-items: center; gap: 7px; text-decoration: none;
-  font: 700 1rem/1 var(--display);
+  width: max-content; max-width: clamp(112px, 24%, 210px); padding: 5px 13px 6px;
+  border: 1.5px solid #827c70; border-radius: 999px;
+  background: #201e20; color: var(--paper); box-shadow: 0 2px 0 #201e2060;
+  display: grid; align-content: center; gap: 3px; text-align: center; text-decoration: none;
   transition: border-color .15s ease, background .15s ease;
 }
-.map-sign:hover, .map-sign:focus-visible { border-color: var(--stage-color); background: #30332a; }
+.map-sign[href] { min-height: 44px; }
+.map-sign[href]:hover, .map-sign:focus-visible { border-color: var(--paper); background: #302a2a; }
 .map-sign:focus-visible { outline-color: var(--stage-color); }
-.map-sign-name { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.map-sign svg { flex: none; width: 13px; height: 13px; color: var(--stage-color); }
-.map-sign-number, .stage-code {
-  flex: none; display: grid; place-items: center; width: 27px; height: 27px;
-  border: 1px solid color-mix(in srgb, var(--stage-color), transparent 43%);
-  border-radius: 4px; color: var(--stage-color);
-  font: 700 .95rem/1 var(--display);
-  background: color-mix(in srgb, var(--stage-color) 13%, var(--panel));
+.map-sign-empty { pointer-events: none; }
+.map-sign-venue {
+  font: 900 1.05rem/1 var(--display); letter-spacing: .025em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.map-sign-name {
+  overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  color: #ddd4c3; font: 900 .82rem/1.1 var(--festival-display); letter-spacing: .015em;
+}
+.map-sign[data-stage-reveal] { animation: stage-reveal .72s ease-out both; }
+@keyframes stage-reveal {
+  from { box-shadow: 0 0 0 1px var(--stage-color), 0 -8px 26px var(--stage-color); }
+  to { box-shadow: 0 2px 0 #201e2060; }
+}
+.stage-code {
+  width: 14px; height: 22px; border-radius: 2px 5px 2px 2px;
+  background: linear-gradient(130deg, var(--stage-color), #706681 185%);
 }
 
 .festival-panel {
@@ -103,6 +115,20 @@ a { color: inherit; }
 .festival-panel[data-open="true"] {
   pointer-events: auto; visibility: visible; transform: translateX(0);
   transition-delay: 0s;
+}
+.lineup-panel::before { content: ''; flex: none; height: 2px; background: var(--wrapped-foil); }
+@media (min-width: 761px), (orientation: landscape) {
+  .page-grounds[data-panel-open="true"] {
+    --scene-left: calc(var(--panel-width) + var(--left-edge) + var(--gutter));
+    --scene-right: var(--right-edge);
+  }
+  .lineup-panel {
+    --lineup-top: calc(var(--top-edge) + 52px);
+    inset: var(--lineup-top) auto auto var(--left-edge);
+    max-height: calc(100% - var(--lineup-top) - var(--dock-clearance));
+    transform: translateX(calc(-100% - var(--left-edge) - 24px));
+  }
+  .lineup-panel[data-open="true"] { transform: translateX(0); }
 }
 .panel-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .panel-nav { flex: none; padding: 0 15px; border-bottom: 1px solid var(--edge); }
@@ -146,8 +172,9 @@ a { color: inherit; }
 .stage-row:focus-visible { outline-offset: -3px; }
 .stage-row > svg { color: var(--muted); }
 .stage-name { display: grid; gap: 2px; min-width: 0; }
-.stage-name strong { font: 700 1rem/1.12 var(--body); overflow-wrap: anywhere; }
+.stage-name strong { font: 900 1.05rem/1.12 var(--festival-display); overflow-wrap: anywhere; }
 .stage-name small { font: 500 .875rem/1.16 var(--body); color: var(--muted); }
+.stage-name .stage-venue { color: var(--wrapped-lavender); font-weight: 650; }
 .manage-row { display: flex; align-items: center; gap: 12px; padding: 0 15px 4px 50px; }
 .link-button {
   display: inline-flex; align-items: center; gap: 5px; min-height: 44px;
@@ -189,7 +216,14 @@ a { color: inherit; }
 }
 .find-stage-button:active { transform: translateY(2px); }
 .find-stage-button:focus-visible { outline: 3px solid #142a1c; outline-offset: 5px; }
-
+.page-grounds .find-stage-button {
+  width: min(100%, 320px); min-height: var(--join-height); gap: 13px;
+  border-color: #252918; border-radius: 999px;
+  background: var(--main-entry-lime); color: #222520;
+  box-shadow: 0 4px 0 #252918, 0 7px 16px #20240f38;
+  font: 900 clamp(1.5rem, 2.5vw, 1.875rem)/1.05 var(--display);
+  letter-spacing: .025em; text-transform: uppercase;
+}
 .button {
   display: inline-flex; gap: .5rem; align-items: center; justify-content: center;
   min-height: 44px; padding: .55rem 1rem .64rem; border: 1px solid transparent; border-radius: 6px;
@@ -317,20 +351,8 @@ a { color: inherit; }
   }
 }
 @container (max-width: 540px) {
-  .map-sign {
-    min-width: 44px; max-width: 25%; justify-content: center; gap: 4px; padding: 4px;
-    font-size: .875rem;
-  }
-  .map-sign svg { display: none; }
-  .map-sign-number { width: 20px; height: 22px; font-size: .82rem; }
-}
-@container (max-width: 420px) {
-  .map-sign {
-    max-width: 22%; padding-inline: 5px; background: #20221df2;
-    border-color: color-mix(in srgb, var(--stage-color), #56584e 45%);
-    text-align: center;
-  }
-  .map-sign-number { display: none; }
+  .map-sign { padding-inline: 10px; }
+  .map-sign-venue { font-size: .9rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }

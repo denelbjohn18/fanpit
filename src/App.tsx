@@ -1,14 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, MouseEvent } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, ArrowUpRight, List, MagnifyingGlass, PencilSimple, Trash, X } from '@phosphor-icons/react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, List, MagnifyingGlass, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import Arena from './Arena'
+import StageMusic from './StageMusic'
 import Venue from './Venue'
 import FestivalEntrance from './FestivalEntrance'
-import { MAP_HEIGHT, MAP_STAGE_ANCHORS, MAP_WIDTH, STAGE_COLORS } from './map-art'
+import { MAIN_ENTRY_LIME, MAP_HEIGHT, MAP_STAGE_ANCHORS, MAP_WIDTH, STAGE_COLORS, STAGE_NAMES } from './map-art'
+import { shareOrigin } from './site-origin'
+import { loadSpotifyEmbed } from './spotify-embed'
 import type { Artist, Entry, Festival, Stage } from './types'
 
 const CardDialog = lazy(() => import('./CardDialog'))
+const groundsColors = { '--main-entry-lime': MAIN_ENTRY_LIME } as CSSProperties
 const demoArtists: Artist[] = [
   { id: 'demo-future', name: 'Future', count: 12 },
   { id: 'demo-sza', name: 'SZA', count: 12 },
@@ -52,10 +56,11 @@ function stageUrl(id: string) {
 }
 
 function PanelNav() {
+  const { pathname } = useLocation()
   return <div className="panel-nav">
     <nav className="main-nav" aria-label="Stage lineup">
-      <NavLink to="/#grounds" end state={{ lineupOpen: true }}>All stages</NavLink>
-      <NavLink to="/my-festival" state={{ lineupOpen: true }}>My Festival</NavLink>
+      <NavLink to="/all-stages" end state={{ lineupOpen: true }}>All stages</NavLink>
+      <NavLink to={pathname === '/' ? '/#grounds' : '/my-festival'} end state={{ lineupOpen: true }}>My Festival</NavLink>
     </nav>
   </div>
 }
@@ -82,10 +87,11 @@ function SceneControls({ open, onToggle, backTo, backLabel }: {
   </nav>
 }
 
-function FindStageButton({ onClick }: { onClick: () => void }) {
+function FindStageButton({ onClick, addStage = false }: { onClick: () => void, addStage?: boolean }) {
   return <div className="moshpit-dock">
     <button id="find-stage" className="find-stage-button" type="button" onClick={onClick}>
-      Find my stage <ArrowRight size={24} weight="bold" aria-hidden="true" />
+      {addStage ? 'Add a stage' : 'Find my stage'}
+      {addStage ? <Plus size={24} weight="bold" aria-hidden="true" /> : <ArrowRight size={24} weight="bold" aria-hidden="true" />}
     </button>
   </div>
 }
@@ -112,6 +118,7 @@ interface GroundsProps {
   personal: boolean
   me: Festival
   revision: number
+  justOpened: string | null
   onAdd: () => void
   onEnter: EnterStage
   onReady: () => void
@@ -119,14 +126,14 @@ interface GroundsProps {
   onRemove: (entry: Entry) => void
 }
 
-function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRemove }: GroundsProps) {
+function Grounds({ personal, me, revision, justOpened, onAdd, onEnter, onReady, onEdit, onRemove }: GroundsProps) {
   const location = useLocation()
   const [publicArtists, setPublicArtists] = useState<Artist[] | null>(null)
   const [searchRows, setSearchRows] = useState<Artist[] | null>(null)
   const [query, setQuery] = useState<string>(location.state?.lineupQuery ?? '')
   const [error, setError] = useState('')
   const [searchError, setSearchError] = useState('')
-  const [panelOpen, setPanelOpen] = useDrawer(location.state?.lineupOpen ?? personal)
+  const [panelOpen, setPanelOpen] = useDrawer(location.state?.lineupOpen ?? (personal && location.pathname !== '/'))
   const trimmed = query.trim()
 
   useEffect(() => {
@@ -160,7 +167,7 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
   const result = trimmed ? (demo || personal
     ? mapped.filter(artist => artist.name.toLocaleLowerCase().includes(trimmed.toLocaleLowerCase()))
     : searchRows ?? []) : mapped
-  const anchors = mapped.slice(0, 5)
+  const anchors = mapped.slice(0, STAGE_NAMES.length)
 
   useEffect(() => {
     const loaded = personal || publicArtists !== null || error
@@ -169,9 +176,11 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
   }, [personal, publicArtists, error, trimmed, demo, searchRows, searchError, onReady])
 
   return (
-    <main id="main-content" tabIndex={-1} className="festival-page page-grounds" data-panel-open={panelOpen} aria-label={personal ? 'My Festival' : 'Festival grounds'}>
-      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)} backTo="/#festival-intro" backLabel="Back to the festival entrance" />
-      <Venue stages={anchors} initialPan={location.state?.venuePan} onEnter={(event, artist, index) => onEnter(event, artist, index, index)} />
+    <main id="main-content" tabIndex={-1} className="festival-page page-grounds" data-panel-open={panelOpen}
+      aria-label={personal ? 'My Festival' : 'Festival grounds'} style={groundsColors}>
+      <SceneControls open={panelOpen} onToggle={() => setPanelOpen(!panelOpen)}
+        backTo={personal ? '/#festival-intro' : '/#grounds'} backLabel={personal ? 'Back to the festival entrance' : 'Back to your festival'} />
+      <Venue stages={anchors} initialPan={location.state?.venuePan} justOpened={personal ? justOpened : null} onEnter={(event, artist, index) => onEnter(event, artist, index, index)} />
       <aside id="lineup-panel" className="festival-panel lineup-panel" data-open={panelOpen} inert={!panelOpen} aria-labelledby="festival-heading">
         <PanelNav />
         <div className="panel-body">
@@ -196,7 +205,8 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
           </div>
           {demo && <p className="demo-note"><strong>Sample lineup</strong> · Explore a demo crowd</p>}
           {error && <p className="inline-error" role="status">{error}</p>}
-          {personal && me.entries.length === 0 && <p className="empty-lineup">Your first artist card unlocks a stage.</p>}
+          {personal && anchors.length === 0 && <p className="empty-lineup">Add a Wrapped artist card to open your first stage.</p>}
+          {personal && anchors.length === STAGE_NAMES.length && <p className="empty-lineup">All five stages are open.</p>}
           {!personal && !error && publicArtists === null && <p className="empty-lineup" role="status">Opening the grounds…</p>}
           {!personal && trimmed && !error && searchError && <p className="inline-error" role="status">{searchError}</p>}
           {!personal && trimmed && !error && !searchError && publicArtists !== null && !demo && !searchRows && <p className="empty-lineup" role="status">Finding stages…</p>}
@@ -209,9 +219,10 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
               return (
                 <li key={artist.id}>
                   <Link id={`lineup-stage-${artist.id}`} className="stage-row" to={stageUrl(artist.id)} state={{ colorIndex }} onClick={event => onEnter(event, artist, colorIndex, mappedIndex)}>
-                    <span className="stage-code" style={{ '--stage-color': STAGE_COLORS[colorIndex] } as CSSProperties} aria-hidden="true">{mappedIndex >= 0 ? mappedIndex + 1 : '•'}</span>
+                    <span className="stage-code" style={{ '--stage-color': STAGE_COLORS[colorIndex] } as CSSProperties} aria-hidden="true" />
                     <span className="stage-name">
                       <strong>{artist.name}</strong>
+                      {mappedIndex >= 0 && <small className="stage-venue">{STAGE_NAMES[mappedIndex]}</small>}
                       <small>{entry
                         ? [entry.percentile != null && `Top ${entry.percentile}%`, entry.rank != null && `Global #${entry.rank.toLocaleString()}`].filter(Boolean).join(' · ')
                         : demo ? 'Sample crowd' : `${artist.count.toLocaleString()} ${artist.count === 1 ? 'fan' : 'fans'}`}</small>
@@ -231,7 +242,7 @@ function Grounds({ personal, me, revision, onAdd, onEnter, onReady, onEdit, onRe
         </div>
         <p className="festival-note">Fan-made for Wrapped 2026</p>
       </aside>
-      <FindStageButton onClick={onAdd} />
+      {(!personal || anchors.length < STAGE_NAMES.length) && <FindStageButton onClick={onAdd} addStage={personal} />}
     </main>
   )
 }
@@ -244,9 +255,10 @@ interface StageViewProps {
   onReport: (id: string) => void
   announce: (message: string) => void
   onSettled: (artistId: string) => void
+  takeMusicIntent: (artistId: string) => boolean
 }
 
-function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled }: StageViewProps) {
+function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled, takeMusicIntent }: StageViewProps) {
   const { artistId = '' } = useParams()
   const [search, setSearch] = useSearchParams()
   const location = useLocation()
@@ -255,6 +267,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
   const pins = [...new Set((search.get('pins') || '').split(',').filter(value => /^[a-z\d-]{1,96}$/i.test(value)))].slice(0, 5)
   const pinKey = pins.join(',')
   const [stage, setStage] = useState<Stage | null>(null)
+  const [musicArtist, setMusicArtist] = useState<Artist | null>(null)
   const [extra, setExtra] = useState<Entry[]>([])
   const [resolvedPins, setResolvedPins] = useState<string | null>(null)
   const [extraCursor, setExtraCursor] = useState<string | null>(null)
@@ -304,6 +317,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
         const result = await request<Stage>(`/api/stage/${encodeURIComponent(artistId)}/2026?${query}`, { signal: controller.signal })
         if (!controller.signal.aborted) {
           setStage(result)
+          setMusicArtist(result.artist)
           setResolvedPins(pinKey)
           setError('')
         }
@@ -339,26 +353,33 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
     setSearch(params, { replace: true, state: { ...location.state, colorIndex } })
   }
 
-  function share(which: 'spot' | 'comparison' = 'spot') {
+  async function share(which: 'spot' | 'comparison' = 'spot') {
     if (!stage) return
-    const url = new URL(stageUrl(artistId), window.location.origin)
+    const url = new URL(stageUrl(artistId), shareOrigin(window.location.origin))
     const selected = which === 'spot'
       ? [...new Set([own?.id, ...livePins].filter((value): value is string => Boolean(value)))].slice(0, 5)
       : livePins
     url.searchParams.set('color', String(colorIndex))
     url.searchParams.set('via', 'share')
     if (selected.length) url.searchParams.set('pins', selected.join(','))
-    void navigator.clipboard?.writeText(url.href).then(
-      () => announce('Stage link copied.'),
-      () => {
-        if (navigator.share) void navigator.share({ title: `${stage.artist.name} · Fan Roll Call`, url: url.href }).catch(() => {})
-        else window.prompt('Copy this stage link', url.href)
-      },
-    )
-    if (!navigator.clipboard) {
-      if (navigator.share) void navigator.share({ title: `${stage.artist.name} · Fan Roll Call`, url: url.href }).catch(() => {})
-      else window.prompt('Copy this stage link', url.href)
+    if (navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(url.href)
+        announce('Stage link copied.')
+        return
+      } catch {
+        // Some browsers deny clipboard access even when the API is present.
+      }
     }
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `${stage.artist.name} · fanPit`, url: url.href })
+        return
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
+      }
+    }
+    window.prompt('Copy this stage link', url.href)
   }
 
   async function loadMore() {
@@ -391,6 +412,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
   useEffect(() => {
     if (arrived) onSettled(artistId)
   }, [arrived, artistId, onSettled])
+  const performer = demoArtist ?? musicArtist
 
   return (
     <main id="main-content" tabIndex={-1} className="festival-page page-stage" data-panel-open={panelOpen} aria-label={currentStage?.artist.name ?? demoArtist?.name ?? 'Artist stage'} style={{ '--stage-color': color } as CSSProperties}>
@@ -427,6 +449,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled 
           {error && <button className="button button-outline" type="button" onClick={() => { setError(''); setRetry(value => value + 1) }}>Try again</button>}
         </div>
       )}
+      {performer && <StageMusic artist={performer} takeMusicIntent={takeMusicIntent} />}
     </main>
   )
 }
@@ -454,6 +477,8 @@ export default function App() {
   const [confirmError, setConfirmError] = useState('')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState('')
+  const [justOpened, setJustOpened] = useState<string | null>(null)
+  const musicIntent = useRef<string | null>(null)
   const [dive, setDive] = useState<Dive | null>(null)
   const isDiving = dive !== null
   const navigate = useNavigate()
@@ -462,6 +487,7 @@ export default function App() {
   const picker = useRef<HTMLInputElement>(null)
   const pendingArtist = useRef<Artist | undefined>(undefined)
   const lastPath = useRef(location.pathname)
+  const focusFrom = useRef<string | null>(null)
   const returnFocus = useRef<string | null>(null)
   const restoreGroundsFocus = useCallback(() => {
     if (!returnFocus.current) return false
@@ -480,19 +506,32 @@ export default function App() {
     return () => { active = false }
   }, [revision])
 
+  const takeMusicIntent = useCallback((artistId: string) => {
+    if (musicIntent.current !== artistId) return false
+    musicIntent.current = null
+    return true
+  }, [])
+
   useEffect(() => {
-    if (dive) return
-    if (lastPath.current === location.pathname) return
-    const returningToGrounds = lastPath.current.startsWith('/stage/') && (location.pathname === '/' || location.pathname === '/my-festival')
+    if (!dive && musicIntent.current && location.pathname !== stageUrl(musicIntent.current)) musicIntent.current = null
+  }, [dive, location.pathname])
+
+  useEffect(() => {
+    if (lastPath.current !== location.pathname) {
+      focusFrom.current = lastPath.current
+      lastPath.current = location.pathname
+    }
+    if (dive || focusFrom.current === null) return
+    const returningToGrounds = focusFrom.current.startsWith('/stage/') && ['/', '/my-festival', '/all-stages'].includes(location.pathname)
     returnFocus.current = returningToGrounds ? location.state?.returnControl ?? null : null
-    lastPath.current = location.pathname
-    const frame = window.requestAnimationFrame(() => {
+    const timer = window.setTimeout(() => {
+      focusFrom.current = null
       if (returningToGrounds && location.state?.returnControl && (!returnFocus.current || restoreGroundsFocus())) return
       if (location.pathname === '/' && location.hash === '#festival-intro') return
       const target = visible('panel-toggle') ?? visible('main-content')
       target?.focus({ preventScroll: true })
-    })
-    return () => window.cancelAnimationFrame(frame)
+    }, 0)
+    return () => window.clearTimeout(timer)
   }, [dive, location.pathname, location.hash, location.state, restoreGroundsFocus])
 
   useEffect(() => {
@@ -529,6 +568,12 @@ export default function App() {
     const timer = window.setTimeout(() => setToast(''), 4500)
     return () => window.clearTimeout(timer)
   }, [toast])
+
+  useEffect(() => {
+    if (!justOpened) return
+    const timer = window.setTimeout(() => setJustOpened(null), 800)
+    return () => window.clearTimeout(timer)
+  }, [justOpened])
 
   useEffect(() => {
     const dialog = confirmRef.current
@@ -568,6 +613,8 @@ export default function App() {
     event.preventDefault()
     if (dive) return
     const to = stageUrl(artist.id)
+    musicIntent.current = artist.id
+    void loadSpotifyEmbed().catch(() => {})
     rememberGrounds(event.currentTarget.id)
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       navigate(to, { state: { colorIndex: color, fromGrounds: true } })
@@ -594,8 +641,8 @@ export default function App() {
   }
 
   function save(entry: Entry) {
-    const retained = location.pathname === stageUrl(entry.artistId) ? new URLSearchParams(location.search) : new URLSearchParams()
-    if (location.pathname.startsWith('/stage/demo-')) retained.delete('pins')
+    const existing = me.entries.some(item => item.id === entry.id)
+    const moved = card?.entry && card.entry.artistId !== entry.artistId
     setMe(previous => ({
       name: entry.name,
       entries: previous.entries.some(item => item.id === entry.id)
@@ -604,6 +651,16 @@ export default function App() {
     }))
     setCard(null)
     setRevision(current => current + 1)
+    if (location.pathname === '/' || location.pathname === '/my-festival') {
+      if (!existing || moved) setJustOpened(entry.artistId)
+      const venue = STAGE_NAMES[me.entries.length]
+      announce(moved ? `Card moved to ${entry.artistName}.`
+        : existing ? 'Card updated.' : venue ? `${entry.artistName} is on at ${venue}.` : `${entry.artistName} was added.`)
+      const focusId = card?.entry ? `edit-stage-${entry.artistId}` : `map-stage-${entry.artistId}`
+      window.requestAnimationFrame(() => visible(focusId)?.focus({ preventScroll: true }))
+      return
+    }
+    const retained = location.pathname === stageUrl(entry.artistId) ? new URLSearchParams(location.search) : new URLSearchParams()
     const next = retained.toString()
     const destination = stageUrl(entry.artistId)
     const fromStage = location.pathname.startsWith('/stage/')
@@ -617,7 +674,7 @@ export default function App() {
         showCard: entry.percentile === null,
       },
     })
-    announce(card?.entry ? 'Card updated.' : 'You’re in the crowd.')
+    announce(moved ? `Card moved to ${entry.artistName}.` : card?.entry ? 'Card updated.' : 'You’re in the crowd.')
   }
 
   function openConfirm(next: Confirm) {
@@ -657,7 +714,7 @@ export default function App() {
   }
 
   const groundsProps = {
-    me, revision, onAdd: () => add(), onEnter: enterStage, onReady: restoreGroundsFocus,
+    me, revision, justOpened, onAdd: () => add(), onEnter: enterStage, onReady: restoreGroundsFocus,
     onEdit: (entry: Entry) => add(undefined, entry),
     onRemove: (entry: Entry) => openConfirm({ action: 'remove', entry }),
   }
@@ -667,9 +724,10 @@ export default function App() {
       <div className="festival-shell" inert={isDiving} data-dive={dive?.phase} data-camera={dive?.camera ? '' : undefined} style={dive?.camera}>
         {location.pathname !== '/' && <a className="skip-link" href="#main-content">Skip to festival</a>}
         <Routes>
-          <Route path="/" element={<FestivalEntrance><Grounds key="grounds" personal={false} {...groundsProps} /></FestivalEntrance>} />
+          <Route path="/" element={<FestivalEntrance><Grounds key="grounds" personal {...groundsProps} /></FestivalEntrance>} />
           <Route path="/my-festival" element={<Grounds key="mine" personal {...groundsProps} />} />
-          <Route path="/stage/:artistId/2026" element={<StageView key={location.pathname} onBack={backToGrounds} me={me} revision={revision} onAdd={add} onSettled={stageSettled} onReport={id => openConfirm({ action: 'report', id })} announce={announce} />} />
+          <Route path="/all-stages" element={<Grounds key="public" personal={false} {...groundsProps} />} />
+          <Route path="/stage/:artistId/2026" element={<StageView key={location.pathname} onBack={backToGrounds} me={me} revision={revision} onAdd={add} onSettled={stageSettled} onReport={id => openConfirm({ action: 'report', id })} announce={announce} takeMusicIntent={takeMusicIntent} />} />
           <Route path="*" element={<main id="main-content" tabIndex={-1} className="stage-fallback"><h1>Stage not found</h1><Link to="/">Return to the festival grounds</Link></main>} />
         </Routes>
       </div>

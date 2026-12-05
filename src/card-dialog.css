@@ -181,10 +181,6 @@
     right top / 68px 45px no-repeat, var(--card-field);
 }
 
-.card-dialog__artist {
-  grid-column: 1 / -1;
-}
-
 .card-dialog__stats dt {
   color: var(--muted, #bfb7a3);
   font-size: 0.875rem;
@@ -194,11 +190,6 @@
   margin: 0;
   font: 700 1.35rem/1.2 var(--display, 'Arial Narrow', sans-serif);
   overflow-wrap: anywhere;
-}
-
-.card-dialog__artist dd {
-  font-size: 1.6rem;
-  color: var(--wrapped-lavender);
 }
 
 .card-dialog__notice {

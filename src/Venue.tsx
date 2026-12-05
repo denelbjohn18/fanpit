@@ -1,17 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ArrowsHorizontal } from '@phosphor-icons/react'
+import { ArrowsHorizontal } from '@phosphor-icons/react'
 import { Link } from 'react-router-dom'
 import type { MouseEvent } from 'react'
-import { drawPark, drawVenue, makeParkTexture, MAP_HEIGHT, MAP_SIGNS, MAP_WIDTH, STAGE_COLORS } from './map-art'
+import { drawPark, drawVenue, makeParkTexture, MAP_HEIGHT, MAP_SIGNS, MAP_WIDTH, STAGE_COLORS, STAGE_NAMES } from './map-art'
 import type { Artist } from './types'
 
 interface VenueProps {
   stages: Artist[]
   initialPan?: number
+  justOpened?: string | null
   onEnter: (event: MouseEvent<HTMLAnchorElement>, artist: Artist, index: number) => void
 }
 
-export default function Venue({ stages, initialPan, onEnter }: VenueProps) {
+export default function Venue({ stages, initialPan, justOpened, onEnter }: VenueProps) {
   const frame = useRef<HTMLDivElement>(null)
   const plane = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -21,7 +22,7 @@ export default function Venue({ stages, initialPan, onEnter }: VenueProps) {
     typeof initialPan === 'number' && Number.isFinite(initialPan) ? Math.min(1, Math.max(0, initialPan)) : 0.61,
   )
   const [canPan, setCanPan] = useState(false)
-  const openSlots = Math.min(stages.length, 5)
+  const openSlots = Math.min(stages.length, MAP_SIGNS.length)
 
   useLayoutEffect(() => {
     const surface = terrain.current
@@ -125,16 +126,20 @@ export default function Venue({ stages, initialPan, onEnter }: VenueProps) {
           <canvas ref={canvas} aria-hidden="true" />
           {MAP_SIGNS.map(([x, y], index) => {
             const artist = stages[index]
-            if (!artist) return null
+            const venue = STAGE_NAMES[index]
             const style = {
               left: `${100 * x / MAP_WIDTH}%`,
               top: `${100 * y / MAP_HEIGHT}%`,
               '--stage-color': STAGE_COLORS[index],
             } as React.CSSProperties
+            if (!artist) return <div className="map-sign map-sign-empty" key={venue} style={style}>
+              <span className="map-sign-venue">{venue}</span>
+            </div>
             return (
               <Link
                 className="map-sign"
-                key={artist.id}
+                key={venue}
+                data-stage-reveal={justOpened === artist.id || undefined}
                 id={`map-stage-${artist.id}`}
                 to={`/stage/${encodeURIComponent(artist.id)}/2026`}
                 state={{ colorIndex: index }}
@@ -148,10 +153,10 @@ export default function Venue({ stages, initialPan, onEnter }: VenueProps) {
                   if (button.left < view.left + 8) scroller.scrollLeft += button.left - view.left - 8
                   else if (button.right > view.right - 8) scroller.scrollLeft += button.right - view.right + 8
                 }}
-                aria-label={`Open ${artist.name} stage`}
+                aria-label={`Open ${artist.name} at ${venue}`}
               >
-                <span className="map-sign-number" aria-hidden="true">{index + 1}</span>
-                <span className="map-sign-name">{artist.name}</span><ArrowUpRight weight="bold" aria-hidden="true" />
+                <span className="map-sign-venue">{venue}</span>
+                <span className="map-sign-name">{artist.name}</span>
               </Link>
             )
           })}

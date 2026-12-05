@@ -6,8 +6,10 @@ export interface CardStats {
   rank: number | null
 }
 
-const percentileLabel = /\btop\s+(?:fan(?:\s*(?:%|percent(?:age)?))?|listeners?)\b\s*%?/i
-const rankLabel = /\bglobal\s+(?:fan|listener)\s*(?:#|no\.?|number|rank)?/i
+const storyHeading = /^your\s+top\s+artist\s*$/im
+const exportHeading = /^my\s+(?:top|#\s*[1-5])\s+artist\s*$/im
+const percentileLabel = /\btop\s*(?:fans?\b(?:\s*percent(?:age)?)?|listeners?\b)\s*%?/i
+const rankLabel = /\bglobal\s*(?:fan|listener)\b\s*(?:#|no\.?|number|rank)?/i
 const otherLabel = /\b(?:listening\s+power|first\s+stream|tracks\s+played|days\s+listened|top\s+song|minutes\s+listened)\b/i
 const allLabels = [percentileLabel, rankLabel, otherLabel]
 const numericPrefix = '[#:]?\\s*(\\d(?:[0-9, .\u2019\x27]*\\d)?|[.,]\\d+)\\s*'
@@ -80,6 +82,9 @@ function readArtist(lines: string[]): string | null {
     if (/^is your top artist\b/i.test(line) && previous && previous.length <= 100) return previous
   }
 
+  // The story heading does not identify the artist and the top of the screen contains phone UI.
+  if (lines.some((line) => storyHeading.test(line))) return null
+
   const startOfStats = lines.findIndex((line) => allLabels.some((label) => label.test(line)))
   const cardLines = lines.slice(0, startOfStats < 0 ? Math.min(3, lines.length) : startOfStats)
   const name = cardLines.find(
@@ -128,7 +133,21 @@ export function parseCardText(text: string): CardStats {
   }
 }
 
-function exportCrop(
+type Crop = [left: number, top: number, right: number, bottom: number]
+
+interface CardLayout {
+  artist: Crop
+  percentile: Crop
+  rank: Crop
+}
+
+const shareCard: CardLayout = {
+  artist: [0.105, 0.556, 0.765, 0.67],
+  percentile: [0.091, 0.731, 0.23, 0.78],
+  rank: [0.367, 0.735, 0.66, 0.788],
+}
+
+function cardCrop(
   source: HTMLCanvasElement,
   left: number,
   top: number,
@@ -225,25 +244,57 @@ export async function readCardImage(
       worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT }),
       interruption,
     ])
-    const { data } = await Promise.race([worker.recognize(canvas), interruption])
+    const { data } = await Promise.race([worker.recognize(canvas, {}, { blocks: true }), interruption])
     const parsed = parseCardText(data.text)
-    if (canvas.width / canvas.height < 0.5 || canvas.width / canvas.height > 0.62 ||
-        !/^my\s+(?:top|#\s*[1-5])\s+artist\s*$/im.test(data.text)) return parsed
+    const ratio = canvas.width / canvas.height
+    const isStory = ratio >= 0.42 && ratio <= 0.6 && storyHeading.test(data.text)
+    let layout: CardLayout
+    if (isStory) {
+      if (parsed.artistName && parsed.percentile !== null && parsed.rank !== null) return parsed
+      // The labels below the artist move with the story card if the heading or safe area grows.
+      const labels = data.blocks?.flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines))
+      const rankMark = labels?.find(({ text, bbox }) =>
+        text.trimStart().search(rankLabel) === 0 &&
+        bbox.x0 > canvas.width * 0.3 && bbox.x0 < canvas.width * 0.57 &&
+        bbox.y0 > canvas.height * 0.6 && bbox.y1 < canvas.height * 0.88)
+      const captionTop = rankMark ? rankMark.bbox.y0 / canvas.height : 0.763
+      const captionBottom = rankMark ? rankMark.bbox.y1 / canvas.height : 0.772
+      const rankLeft = rankMark ? rankMark.bbox.x0 / canvas.width : 0.402
+      layout = {
+        artist: [0.12, captionTop - 0.285 * ratio, 0.8, captionTop - 0.071 * ratio],
+        percentile: [0.127, captionBottom + 0.006 * ratio, 0.342, captionBottom + 0.092 * ratio],
+        rank: [Math.max(0.34, rankLeft - 0.016), captionBottom + 0.006 * ratio,
+          Math.min(0.85, rankLeft + 0.278), captionBottom + 0.092 * ratio],
+      }
+    } else if (ratio >= 0.5 && ratio <= 0.62 && exportHeading.test(data.text)) {
+      layout = shareCard
+    } else return parsed
 
-    // The portrait share export uses fixed positions over artwork. Phone story screenshots use the text parser.
-    await Promise.race([worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE }), interruption])
-    const artistCrop = exportCrop(canvas, 0.105, 0.556, 0.765, 0.67)
-    const name = (await Promise.race([worker.recognize(artistCrop), interruption])).data.text.trim()
-    await Promise.race([worker.setParameters({ tessedit_char_whitelist: "0123456789.,% '" }), interruption])
-    const percentCrop = exportCrop(canvas, 0.091, 0.731, 0.23, 0.78)
-    const rankCrop = exportCrop(canvas, 0.367, 0.735, 0.66, 0.788, 0.79)
-    const percentText = (await Promise.race([worker.recognize(percentCrop), interruption])).data.text.trim()
-    const rankText = (await Promise.race([worker.recognize(rankCrop), interruption])).data.text.trim()
-    return {
-      artistName: /\p{L}/u.test(name) ? name.replace(/\s+\|\s+/g, ' I ') : parsed.artistName,
-      percentile: (percentText.includes('%') ? parsePercentile(percentText) : null) ?? parsed.percentile,
-      rank: parseRank(rankText) ?? parsed.rank,
+    try {
+      await Promise.race([worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE }), interruption])
+      if (!isStory || !parsed.artistName) {
+        const artistCrop = cardCrop(canvas, ...layout.artist)
+        const name = (await Promise.race([worker.recognize(artistCrop), interruption])).data.text.trim()
+        if (/\p{L}/u.test(name)) parsed.artistName = name.replace(/\s+\|\s+/g, ' I ')
+      }
+      if (!isStory || parsed.percentile === null || parsed.rank === null) {
+        await Promise.race([worker.setParameters({ tessedit_char_whitelist: "0123456789.,% '" }), interruption])
+        if (!isStory || parsed.percentile === null) {
+          const percentCrop = cardCrop(canvas, ...layout.percentile)
+          const text = (await Promise.race([worker.recognize(percentCrop), interruption])).data.text
+          if (text.includes('%')) parsed.percentile = parsePercentile(text) ?? parsed.percentile
+        }
+        if (!isStory || parsed.rank === null) {
+          const rankCrop = cardCrop(canvas, ...layout.rank, 0.79)
+          const text = (await Promise.race([worker.recognize(rankCrop), interruption])).data.text
+          parsed.rank = parseRank(text) ?? parsed.rank
+        }
+      }
+    } catch {
+      // Keep results already read if a supplemental crop fails or runs out of time.
+      signal.throwIfAborted()
     }
+    return parsed
   } finally {
     finished = true
     window.clearTimeout(timeout)

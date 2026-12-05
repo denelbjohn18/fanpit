@@ -41,16 +41,6 @@
   .arena-performer-head { animation: none; transform: rotate(-3deg); }
 }
 
-.arena-stage-music {
-  position: absolute;
-  z-index: 2;
-  left: 50%;
-  top: 62.4%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 32px);
-  pointer-events: auto;
-}
-
 .arena-marker {
   position: absolute;
   display: grid;
@@ -141,6 +131,16 @@
   border-top: 1px solid var(--arena-line);
   border-radius: 0 0 9px 9px;
 }
+.arena-photo-credit {
+  margin: 0;
+  padding: 8px 5px;
+  border-bottom: 1px solid var(--arena-line);
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.arena-photo-credit a { text-decoration: underline; }
 .arena-fan-list {
   list-style: none;
   margin: 0;

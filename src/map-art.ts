@@ -1,10 +1,18 @@
 export const MAP_WIDTH = 900
 export const MAP_HEIGHT = 610
+export const MAIN_ENTRY_LIME = '#d9e66a'
 
+export const STAGE_NAMES = ['Wrapped Main', 'BUDX', 'Daylist Shuffle', 'Jam Radar', 'Greenroom'] as const
 export const STAGE_COLORS = ['#ddeb69', '#ac98e7', '#8bcdb9', '#e8a185', '#a6bdd9'] as const
 const ink = '#222520'
 const paper = '#eee7d3'
 const spotifyGreen = '#1ed760'
+const displayInk = '#191326'
+const lavender = '#bca8ff'
+const cyan = '#9df4ff'
+const lime = '#d4f46d'
+const merchAwning = '#847795'
+const foodAwning = '#9d7c59'
 
 type Point = readonly [number, number]
 type Painter = CanvasRenderingContext2D
@@ -29,7 +37,7 @@ const plots: Plot[] = [
 export const MAP_SIGNS = plots.map(plot => plot.sign)
 export const MAP_STAGE_ANCHORS = plots.map(plot => plot.stage)
 
-function poly(ctx: Painter, points: Point[], fill: string, stroke?: string, width = 1) {
+function poly(ctx: Painter, points: Point[], fill: string | CanvasGradient, stroke?: string, width = 1) {
   ctx.beginPath()
   for (const [i, [x, y]] of points.entries()) {
     if (i === 0) ctx.moveTo(x, y)
@@ -45,7 +53,7 @@ function poly(ctx: Painter, points: Point[], fill: string, stroke?: string, widt
   }
 }
 
-function line(ctx: Painter, points: Point[], color: string, width = 1) {
+function line(ctx: Painter, points: Point[], color: string | CanvasGradient, width = 1) {
   ctx.beginPath()
   for (const [i, [x, y]] of points.entries()) {
     if (i === 0) ctx.moveTo(x, y)
@@ -63,40 +71,102 @@ function circle(ctx: Painter, x: number, y: number, radius: number, color: strin
   ctx.fill()
 }
 
-function spotifyMark(ctx: Painter, x: number, y: number, radius: number) {
+function spectralRings(ctx: Painter, x: number, y: number, radiusX: number, radiusY: number, tilt: number, accent = lime) {
   ctx.save()
   ctx.translate(x, y)
-  ctx.scale(radius, radius)
-  circle(ctx, 0, 0, 1, spotifyGreen)
-  ctx.strokeStyle = '#17211a'
-  ctx.lineCap = 'round'
-  for (const [left, y, width] of [[-.52, -.28, .14], [-.45, -.02, .12], [-.36, .22, .1]]) {
-    ctx.beginPath()
-    ctx.moveTo(left, y)
-    ctx.bezierCurveTo(-.11, y - .13, .25, y - .06, -left + .02, y + .13)
-    ctx.lineWidth = width
-    ctx.stroke()
-  }
+  ctx.rotate(tilt)
+  ctx.scale(radiusX, radiusY)
+  const rings = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+  rings.addColorStop(.43, '#16112000')
+  rings.addColorStop(.55, '#372155')
+  rings.addColorStop(.64, accent)
+  rings.addColorStop(.71, cyan)
+  rings.addColorStop(.79, '#8d60f1')
+  rings.addColorStop(.87, '#241b3a')
+  rings.addColorStop(.93, lavender)
+  rings.addColorStop(1, '#49327500')
+  ctx.fillStyle = rings
+  ctx.fillRect(-1, -1, 2, 2)
   ctx.restore()
 }
 
-function contourLines(ctx: Painter, x: number, y: number, color: string) {
-  ctx.save()
-  ctx.translate(x, y)
-  ctx.rotate(-0.5)
-  ctx.strokeStyle = color
-  ctx.lineWidth = 1.15
-  for (let size = 9; size < 35; size += 4) {
-    ctx.beginPath()
-    ctx.moveTo(-size, 0)
-    ctx.bezierCurveTo(-size * .78, -size * .8, size * .72, -size * .98, size, -size * .1)
-    ctx.bezierCurveTo(size * 1.3, size * .52, -size * .42, size * .79, -size, 0)
-    ctx.stroke()
+function foil(ctx: Painter, from: Point, to: Point, accent = lime) {
+  const shine = ctx.createLinearGradient(...from, ...to)
+  shine.addColorStop(0, '#7060bb')
+  shine.addColorStop(.22, '#f9e7ff')
+  shine.addColorStop(.35, cyan)
+  shine.addColorStop(.53, '#fffbef')
+  shine.addColorStop(.68, accent)
+  shine.addColorStop(.83, '#ffadab')
+  shine.addColorStop(1, '#9177e5')
+  return shine
+}
+
+function lettering(ctx: Painter, text: string, x: number, y: number, size: number, color: string, maxWidth: number) {
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = color
+  ctx.font = `900 ${size}px "Barlow Condensed", sans-serif`
+  ctx.fillText(text, x, y, maxWidth)
+}
+
+function glint(ctx: Painter, x: number, y: number, size: number, color: string) {
+  line(ctx, [[x - size, y], [x + size, y]], color, .6)
+  line(ctx, [[x, y - size], [x, y + size]], color, .6)
+}
+
+function printGrain(ctx: Painter) {
+  for (let y = -55; y <= -10; y += 2) {
+    for (let x = -51 + (y % 4); x < 49; x += 3) {
+      ctx.fillStyle = ((x * 19 + y * 37) & 8) ? '#ddd2ff26' : '#120e2938'
+      ctx.fillRect(x, y, .9, .75)
+    }
   }
+}
+
+function foilPack(ctx: Painter) {
+  spectralRings(ctx, -5, -51, 60, 29, .18, '#de82d7')
+  ctx.save()
+  ctx.translate(-3, -32)
+  ctx.rotate(-.07)
+  const sleeve: Point[] = [[-39, -11], [37, -12], [36, 15], [-39, 15]]
+  poly(ctx, sleeve, foil(ctx, [-39, 13], [38, -17]), '#242033')
+  line(ctx, [[-38, -9], [-32, 1], [-38, 14]], '#534876', .8)
+  line(ctx, [[36, -10], [31, 1], [35, 14]], '#564a81', .8)
+  for (let x = -38; x < 36; x += 3) line(ctx, [[x, 15], [x + 1.3, 12.5]], '#564a81', .55)
+  line(ctx, [[-30, -14], [17, -14], [32, -17], [39, -21]], '#d3caff', 2.6)
+  for (let x = -28; x <= 15; x += 3) circle(ctx, x, -14, .55, displayInk)
+  lettering(ctx, 'YOUR LINEUP', -1, -1, 13, displayInk, 62)
+  lettering(ctx, 'ARTIST CARD PACK', -1, 8, 5.3, '#37304b', 59)
+  glint(ctx, 34, -12, 3, '#fff3f6')
   ctx.restore()
 }
 
-function wrappedBillboard(ctx: Painter, x: number, y: number, scale: number, face: string, graphic: string) {
+function cardStack(ctx: Painter) {
+  spectralRings(ctx, 33, -48, 49, 42, -.5, '#ffaaa0')
+  for (const [x, angle, color] of [[13, .24, '#d9a2fa'], [-19, -.22, cyan], [-4, -.035, lime]] as const) {
+    ctx.save()
+    ctx.translate(x, -31)
+    ctx.rotate(angle)
+    poly(ctx, [[-21, -14], [18, -14], [21, -11], [21, 17], [-21, 17]], '#262033', color, 1)
+    line(ctx, [[-18, -11], [-18, 13]], foil(ctx, [-21, -15], [-17, 18], color), 2)
+    if (x === -4) {
+      ctx.strokeStyle = '#aa8cee54'
+      ctx.lineWidth = .45
+      for (const radius of [6, 9, 12, 15]) {
+        ctx.beginPath()
+        ctx.ellipse(2, 1, radius, radius * .65, -.35, 0, 2 * Math.PI)
+        ctx.stroke()
+      }
+      lettering(ctx, 'TOP', 1, -5, 10.5, lavender, 30)
+      lettering(ctx, 'ARTISTS', 1, 4, 10.5, '#ebdefb', 31)
+      glint(ctx, 18, -12, 3, '#fff3f6')
+    }
+    ctx.restore()
+  }
+}
+
+function wrappedBillboard(ctx: Painter, x: number, y: number, scale: number, art: 'pack' | 'iris' | 'cards') {
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(scale, scale)
@@ -109,22 +179,22 @@ function wrappedBillboard(ctx: Painter, x: number, y: number, scale: number, fac
   ctx.transform(1, -.16, 0, 1, 0, 0)
   poly(ctx, [[-52, -56], [49, -56], [55, -52], [55, -11], [49, -7], [-52, -7]], '#44483a', ink, 1.5)
   const front: Point[] = [[-52, -56], [49, -56], [49, -10], [-52, -10]]
-  poly(ctx, front, face, ink, 1.5)
   ctx.save()
-  poly(ctx, front, 'transparent')
+  poly(ctx, front, displayInk, ink, 1.5)
   ctx.clip()
-  contourLines(ctx, 56, -40, graphic)
+  if (art === 'pack') {
+    foilPack(ctx)
+  } else if (art === 'iris') {
+    spectralRings(ctx, -1, -32, 60, 26, -.1)
+    lettering(ctx, 'SPOTIFY WRAPPED', -1, -49, 6, cyan, 76)
+    lettering(ctx, '2026', -1, -31, 29, '#fff2d2', 62)
+    lettering(ctx, 'FIVE STAGES. ONE LINEUP.', -1, -15.5, 5.5, lime, 77)
+    glint(ctx, 40, -16.5, 2, '#fff2d2')
+  } else {
+    cardStack(ctx)
+  }
+  printGrain(ctx)
   ctx.restore()
-  spotifyMark(ctx, -40, -45, 5.5)
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = paper
-  ctx.font = '700 10px "Barlow", sans-serif'
-  ctx.fillText('Spotify', -31, -45)
-  ctx.textAlign = 'right'
-  ctx.fillText('2026', 40, -45)
-  ctx.textAlign = 'left'
-  ctx.font = '900 22px "Barlow Condensed", sans-serif'
-  ctx.fillText('WRAPPED', -43, -25)
   ctx.restore()
 }
 
@@ -144,24 +214,40 @@ function speaker(ctx: Painter, x: number, y: number) {
   circle(ctx, x + 4, y - 8, 2, '#a09a7b')
 }
 
-function stageDeck(ctx: Painter, width: number, depth: number) {
-  poly(ctx, [[-width, 7], [width - depth, -12], [width, 4], [-width + depth, 25]], '#ede2c5', ink, 1.5)
-  poly(ctx, [[-width, 7], [-width + depth, 25], [width, 4], [width, 12], [-width + depth, 33], [-width, 15]], '#4d4c3c', ink, 1.5)
-  line(ctx, [[-width + depth, 29], [width, 8]], '#b6ad8a')
+function stageFascia(ctx: Painter, text: string, x: number, y: number, slope: number, facing: number, width: number) {
+  ctx.save()
+  ctx.transform(1, slope, 0, 1, x, y)
+  ctx.scale(facing, 1)
+  lettering(ctx, text.toUpperCase(), 0, 0, 7, '#f6eedc', width)
+  ctx.restore()
 }
 
-function stage(ctx: Painter, plot: Plot, color: string, live: boolean) {
+function stageDeck(ctx: Painter, width: number, depth: number, title: string, facing: number) {
+  poly(ctx, [[-width, 7], [width - depth, -12], [width, 4], [-width + depth, 25]], '#ede2c5', ink, 1.5)
+  poly(ctx, [[-width, 7], [-width + depth, 25], [width, 4], [width, 12], [-width + depth, 33], [-width, 15]], '#4d4c3c', ink, 1.5)
+  stageFascia(ctx, title, depth / 2, 19, -21 / (width * 2 - depth), facing, width * 2 - depth - 12)
+}
+
+function ledScreen(ctx: Painter, screen: Point[], iris: readonly [number, number, number, number, number], color: string, live: boolean) {
+  ctx.save()
+  poly(ctx, screen, displayInk, ink, 1.5)
+  ctx.clip()
+  ctx.globalAlpha = live ? 1 : .28
+  spectralRings(ctx, ...iris, color)
+  ctx.globalAlpha = 1
+  for (let y = -48; y <= 1; y += 2) line(ctx, [[-46, y], [27, y]], '#13102057', .6)
+  ctx.restore()
+}
+
+function stage(ctx: Painter, plot: Plot, title: string, color: string, live: boolean) {
   ctx.save()
   ctx.translate(...plot.stage)
   ctx.scale(plot.facing, 1)
-  const light = live ? color : '#a6a28b'
+  const light = live ? color : '#969086'
   if (plot.kind === 'towers') {
-    stageDeck(ctx, 47, 21)
+    stageDeck(ctx, 47, 21, title, plot.facing)
     poly(ctx, [[-38, 4], [-37, -22], [36, -41], [36, -10]], '#44483a', ink, 2)
-    poly(ctx, [[-27, -18], [23, -31], [23, -13], [-27, 0]], light, ink)
-    spotifyMark(ctx, -13, -13, 6.5)
-    line(ctx, [[-3, -16], [16, -21]], '#3b4332', 1.2)
-    line(ctx, [[-1, -12], [12, -15]], '#3b4332')
+    ledScreen(ctx, [[-27, -18], [23, -31], [23, -13], [-27, 0]], [12, 1, 53, 35, -.45], color, live)
     for (const [x, y] of [[-47, 6], [33, -8]]) {
       poly(ctx, [[x, y], [x, y - 59], [x + 10, y - 61], [x + 10, y - 3]], '#cabf9d', ink, 1.5)
       for (let offset = 11; offset <= 55; offset += 10) line(ctx, [[x + 1, y - offset], [x + 9, y - offset + 6], [x + 1, y - offset + 10]], '#535343')
@@ -170,10 +256,11 @@ function stage(ctx: Painter, plot: Plot, color: string, live: boolean) {
     }
     speaker(ctx, 22, -2)
   } else if (plot.kind === 'tent') {
-    stageDeck(ctx, 50, 20)
+    stageDeck(ctx, 50, 20, title, plot.facing)
     poly(ctx, [[-49, -19], [-5, -64], [52, -22], [20, -5]], '#363c31', ink, 1.5)
     poly(ctx, [[-5, -64], [20, -5], [52, -22], [25, -57]], '#797657', ink, 1.5)
-    poly(ctx, [[-49, -19], [-5, -64], [-14, -14]], light, ink)
+    poly(ctx, [[-49, -19], [-5, -64], [-14, -14]], live ? foil(ctx, [-50, -18], [-9, -50], color) : light, ink)
+    line(ctx, [[-45, -20], [-14, -15]], light, 1.6)
     line(ctx, [[-5, -64], [-5, -84]], '#3a3d31', 1.6)
     poly(ctx, [[-5, -84], [16, -79], [-5, -74]], spotifyGreen, ink)
     line(ctx, [[-41, -19], [-41, 7]], '#e2d6b5', 2)
@@ -181,23 +268,28 @@ function stage(ctx: Painter, plot: Plot, color: string, live: boolean) {
     speaker(ctx, -30, 9)
     speaker(ctx, 25, 13)
   } else if (plot.kind === 'courtyard') {
-    stageDeck(ctx, 31, 16)
+    stageDeck(ctx, 31, 16, title, plot.facing)
     ctx.beginPath()
     ctx.ellipse(1, -21, 28, 18, -0.23, Math.PI, 2 * Math.PI)
     ctx.strokeStyle = ink
     ctx.lineWidth = 7
     ctx.stroke()
-    ctx.strokeStyle = light
+    ctx.strokeStyle = live ? foil(ctx, [-30, -23], [29, -24], '#f89b91') : '#9a8394'
     ctx.lineWidth = 3
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(1, -19.5, 25, 16, -0.23, Math.PI, 2 * Math.PI)
+    ctx.strokeStyle = live ? '#e8ccff' : '#4b4650'
+    ctx.lineWidth = .6
     ctx.stroke()
     line(ctx, [[-27, -15], [-27, 6]], ink, 3)
     line(ctx, [[28, -28], [28, 0]], ink, 3)
     speaker(ctx, -23, 8)
     speaker(ctx, 21, 6)
   } else if (plot.kind === 'deck') {
-    stageDeck(ctx, 42, 21)
+    stageDeck(ctx, 42, 21, title, plot.facing)
     line(ctx, [[-41, 5], [-41, -25], [22, -43], [52, -31], [52, 2]], '#393d32', 3)
-    line(ctx, [[-31, -20], [-9, -21], [11, -32], [34, -31], [48, -30]], '#69634d')
+    line(ctx, [[-31, -20], [-9, -21], [11, -32], [34, -31], [48, -30]], live ? foil(ctx, [-32, -22], [50, -32], color) : '#69634d', 1.2)
     for (const [x, y] of [[-31, -20], [-16, -21], [-1, -25], [12, -32], [28, -31], [42, -31]]) circle(ctx, x, y, 2, light)
     poly(ctx, [[-14, 3], [6, -3], [18, 3], [-3, 10]], '#525445', ink)
     speaker(ctx, -38, 10)
@@ -210,18 +302,7 @@ function stage(ctx: Painter, plot: Plot, color: string, live: boolean) {
     poly(ctx, [[-61, 4], [-26, 27], [-26, 34], [-61, 11]], '#77765f', ink)
     poly(ctx, [[-55, -40], [25, -58], [25, -12], [-55, 5]], '#353831', ink, 2)
     poly(ctx, [[25, -58], [59, -40], [59, 5], [25, -12]], '#5b5c4b', ink, 2)
-    const screen: Point[] = [[-43, -34], [11, -46], [11, -16], [-43, -3]]
-    poly(ctx, screen, live ? '#293f2b' : '#424d3a', ink, 2)
-    ctx.save()
-    poly(ctx, screen, 'transparent')
-    ctx.clip()
-    contourLines(ctx, -35, -29, live ? '#79bb78' : '#778f6b')
-    ctx.restore()
-    ctx.save()
-    ctx.translate(-17, -17)
-    ctx.scale(plot.facing, 1)
-    spotifyMark(ctx, 0, 0, 6)
-    ctx.restore()
+    ledScreen(ctx, [[-43, -34], [11, -46], [11, -16], [-43, -3]], [-44, -29, 54, 30, -.13], color, live)
     for (const tx of [-56, 21]) {
       poly(ctx, [[tx, -40], [tx + 6, -42], [tx + 6, 1], [tx, 3]], '#f0ead5', ink)
       for (let dy = -37; dy < 0; dy += 8) line(ctx, [[tx + 1, dy], [tx + 5, dy + 5]], ink)
@@ -238,6 +319,7 @@ function stage(ctx: Painter, plot: Plot, color: string, live: boolean) {
       circle(ctx, tx + 4, -6, 2, '#686657')
     }
     line(ctx, [[-26, 34], [-17, 39], [13, 31]], '#e1dac5', 2)
+    stageFascia(ctx, title, 19, 20, -22 / 90, plot.facing, 71)
     for (const [x, y] of [[-62, -26], [61, -25]]) {
       poly(ctx, [[x - 7, y], [x + 5, y - 4], [x + 5, y + 22], [x - 7, y + 25]], '#353626', ink, 1.25)
       line(ctx, [[x - 4, y + 5], [x + 2, y + 3]], light, 2)
@@ -271,6 +353,45 @@ function stall(ctx: Painter, x: number, y: number, canvas: string) {
   poly(ctx, [[-15, -15], [10, -24], [30, -15], [4, -6]], canvas, ink)
   for (let i = 0; i < 3; i++) line(ctx, [[-11 + i * 8, -16 - i * 3], [9 + i * 8, -8 - i * 3]], '#e5d9b2', 2)
   line(ctx, [[5, 8], [29, 1]], '#eee3c5', 2)
+  ctx.restore()
+}
+
+function waterStation(ctx: Painter, x: number, y: number) {
+  booth(ctx, x, y, '#619498', false)
+  ctx.save()
+  ctx.translate(x + 2, y - 11.5)
+  ctx.beginPath()
+  ctx.moveTo(0, -4)
+  ctx.quadraticCurveTo(6, 1, 0, 2)
+  ctx.quadraticCurveTo(-5, 1.5, 0, -4)
+  ctx.fillStyle = '#dff8ec'
+  ctx.fill()
+  ctx.restore()
+}
+
+function heinekenHouse(ctx: Painter, x: number, y: number) {
+  stall(ctx, x, y, '#397957')
+  ctx.save()
+  ctx.translate(x, y)
+  poly(ctx, [[6, -5], [26, -10], [26, 1], [6, 7]], '#224735')
+  const star: Point[] = []
+  for (let point = 0; point < 10; point++) {
+    const angle = -.5 * Math.PI + point * Math.PI / 5
+    const radius = point % 2 === 0 ? 4.3 : 1.8
+    star.push([16 + radius * Math.cos(angle), -1 + radius * Math.sin(angle)])
+  }
+  poly(ctx, star, '#fd675d')
+  ctx.restore()
+}
+
+function mainEntry(ctx: Painter, x: number, y: number) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.rotate(.44)
+  for (const pole of [-37, 35]) line(ctx, [[pole, 4], [pole, 12]], '#464538', 2)
+  poly(ctx, [[-43, -8], [40, -8], [40, 8], [-43, 8]], MAIN_ENTRY_LIME, ink, 1.6)
+  line(ctx, [[-41, -7], [38, -7]], foil(ctx, [-43, -8], [40, -8]), 1)
+  lettering(ctx, 'MAIN ENTRY', -1, 0, 10, ink, 64)
   ctx.restore()
 }
 
@@ -436,20 +557,21 @@ export function drawVenue(ctx: Painter, active: boolean[]) {
     if (active[index]) {
       const [first, second, third] = plot.points
       line(ctx, [first, second, third], hue, 2)
+      gathering(ctx, plot.crowd, index === 0 ? 84 : 40)
     }
-    gathering(ctx, plot.crowd, index === 0 ? 84 : 40)
-    stage(ctx, plot, hue, active[index])
+    stage(ctx, plot, STAGE_NAMES[index], hue, active[index])
   }
 
   poly(ctx, [[481, 365], [516, 333], [563, 335], [592, 359], [568, 385], [514, 393]], '#dcd2b3', '#a3997a')
   meetingPoint(ctx, 541, 361)
   areaName(ctx, 'MEET HERE', 542, 384)
-  for (const [x, y, color] of [[178, 327, '#b87c59'], [198, 311, '#6e8066'], [225, 292, '#9d7c59'], [249, 277, '#847795']] as const) stall(ctx, x, y, color)
+  for (const [x, y, color] of [[178, 327, '#b87c59'], [198, 311, '#6e8066'], [225, 292, '#9d7c59'], [249, 277, merchAwning]] as const) stall(ctx, x, y, color)
   areaName(ctx, 'MERCH ROW', 201, 354)
-  for (const [x, y, color] of [[551, 459, '#9d7c59'], [574, 478, '#687d66'], [600, 463, '#a76d55'], [624, 444, '#807398'], [650, 449, '#b08764']] as const) stall(ctx, x, y, color)
+  for (const [x, y, color] of [[551, 459, foodAwning], [574, 478, '#687d66'], [600, 463, '#a76d55'], [624, 444, '#807398']] as const) stall(ctx, x, y, color)
+  heinekenHouse(ctx, 650, 449)
   areaName(ctx, 'FOOD LANE', 596, 499)
   for (const [x, y] of [[641, 474], [619, 481], [640, 458], [668, 458], [529, 482]]) booth(ctx, x, y, '#d1b980', true)
-  for (const [x, y] of [[141, 363], [151, 371], [161, 376], [540, 402], [554, 409], [570, 416], [769, 181]]) booth(ctx, x, y, '#8b986f', false)
+  for (const [x, y] of [[141, 363], [151, 371], [161, 376], [540, 402], [554, 409], [570, 416], [769, 181]]) waterStation(ctx, x, y)
   areaName(ctx, 'WATER', 555, 437)
   for (const rails of [
     [[155, 388], [167, 393], [182, 402], [196, 388], [185, 381], [175, 377]],
@@ -462,20 +584,11 @@ export function drawVenue(ctx: Painter, active: boolean[]) {
   for (const [x,y,a] of [[241, 369,-.83],[304, 329,-.47],[381, 312,.1],[575, 321,-.05],[644, 305,-.24],[807, 262,-.26],[402, 364,1.62],[563, 293,-2.1]]) arrow(ctx, x, y, a)
   for (const [x,y,s] of [[105,288,.7],[122,272,.95],[140,252,.65],[146,155,.8],[166,144,.88],[299,85,.75],[321,89,.9],[407,126,.85],[427,133,.65],[582,98,.85],[743,144,.9],[771,180,.72],[826,225,.9],[837,273,.82],[810,390,.67],[789,402,.9],[770,415,.7],[718,445,.72],[678,456,1],[631,494,.85],[588,521,.8],[495,559,.83],[250,455,.63],[226,448,.82],[111,385,.9],[87,364,.65],[496,370,.7],[347,372,.84],[365,363,.62],[367,288,.78],[241,257,.79],[508,400,.92],[531,487,.95],[676,468,.76]]) tree(ctx, x, y, s)
 
-  wrappedBillboard(ctx, 96, 449, .94, '#3f3656', '#8575a8')
-  wrappedBillboard(ctx, 436, 177, 1.1, '#173724', '#36804d')
-  wrappedBillboard(ctx, 824, 248, .83, '#263a39', '#5d9183')
-
-  ctx.save()
-  ctx.translate(192, 437)
-  ctx.rotate(0.44)
-  poly(ctx, [[-43, -8], [40, -8], [40, 8], [-43, 8]], '#d9e66a', ink, 1.6)
-  ctx.font = '800 10px "Barlow Condensed", sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = ink
-  ctx.fillText('MAIN ENTRY', -1, 0)
-  ctx.restore()
+  wrappedBillboard(ctx, 96, 449, .94, 'pack')
+  wrappedBillboard(ctx, 436, 177, 1.1, 'iris')
+  wrappedBillboard(ctx, 824, 248, .83, 'cards')
+  mainEntry(ctx, 192, 437)
+  areaName(ctx, 'HEINEKEN HOUSE', 690, 480)
 
   line(ctx, [[30, 548], [30, 519], [25, 527]], ink, 1.4)
   line(ctx, [[30, 519], [35, 527]], ink, 1.4)

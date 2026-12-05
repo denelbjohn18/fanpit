@@ -2,6 +2,7 @@ export interface Artist {
   id: string
   name: string
   count: number
+  spotifyId?: string | null
 }
 
 export interface Entry {

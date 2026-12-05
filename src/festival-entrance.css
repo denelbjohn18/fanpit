@@ -61,12 +61,11 @@
   gap: 9px;
   min-height: 40px;
   font: 800 1.3rem/1 var(--display);
-  text-transform: uppercase;
 }
 
 .intro-poster h1 {
   margin: 0;
-  font: 900 clamp(1.5rem, 3.3vw, 3rem)/.95 'Festival Display', Impact, var(--display);
+  font: 900 clamp(1.5rem, 3.3vw, 3rem)/.95 var(--festival-display);
   letter-spacing: .012em;
   text-transform: uppercase;
   text-wrap: balance;
@@ -132,8 +131,9 @@
   inset: 0;
   opacity: calc(1 - var(--sky-clear));
   background:
-    radial-gradient(ellipse 75% 62% at 25% 100%, #5a487c, transparent 86%),
-    radial-gradient(ellipse 61% 80% at 100% 76%, #4c5483, transparent 83%),
+    radial-gradient(ellipse 53% 25% at 30% 100%, #b4ddb25c, transparent 90%),
+    radial-gradient(ellipse 75% 62% at 25% 100%, #674a96, transparent 86%),
+    radial-gradient(ellipse 61% 80% at 100% 76%, #526994, transparent 83%),
     #252139;
 }
 

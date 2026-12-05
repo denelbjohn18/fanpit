@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "fan-roll-call",
+  "name": "fanpit",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-03",
   "assets": {
@@ -11,7 +11,7 @@
   },
   "d1_databases": [{
     "binding": "DB",
-    "database_name": "fan-roll-call",
+    "database_name": "fanpit",
     // This ID lets Wrangler use a local database. Replace it with the real ID before deploying.
     "database_id": "00000000-0000-0000-0000-000000000000"
   }],

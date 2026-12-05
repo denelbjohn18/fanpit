@@ -5,15 +5,19 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/:path((?!roll-call$).+)",
-      "destination": "/api/roll-call?__rollCallPath=/api/:path"
+      "source": "/api/:path((?!fanpit$).+)",
+      "destination": "/api/fanpit?__requestPath=/api/:path"
     },
     {
       "source": "/stage/:artist/2026",
-      "destination": "/api/roll-call?__rollCallPath=/stage/:artist/2026"
+      "destination": "/api/fanpit?__requestPath=/stage/:artist/2026"
     },
     {
       "source": "/my-festival",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/all-stages",
       "destination": "/index.html"
     }
   ],

@@ -2,9 +2,8 @@ import { CaretDown, Flag, PushPin, ShareNetwork } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y, drawArena, fanRadius } from "./arena-art";
 import { compareFans, rankCrowdFans } from "./arena-ranking";
-import { useArtistMedia } from "./artist-media";
+import { useArtistPortrait } from "./artist-media";
 import { FanAvatar } from "./fan-avatar";
-import StageMusic from "./StageMusic";
 import StagePerformer from "./StagePerformer";
 import type { Entry } from "./types";
 import "./arena.css";
@@ -84,7 +83,7 @@ export default function Arena({
   const art = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<ArtView>();
   const [selectedId, setSelectedId] = useState<string | null>(spotlightId ?? pins[0] ?? null);
-  const media = useArtistMedia(artist.name);
+  const portrait = useArtistPortrait(artist.name);
 
   const fans = new Map([...highlighted, ...entries].map(entry => [entry.id, entry]));
   const ranked = [...fans.values()].sort(rankCrowdFans);
@@ -141,7 +140,7 @@ export default function Arena({
       <div className="arena-scene" ref={scene}>
         <canvas className="arena-field" ref={canvas} aria-hidden="true" />
         <div className="arena-art" ref={art}>
-          <StagePerformer portrait={media.portrait} />
+          <StagePerformer portrait={portrait} />
           <div className="arena-markers" role="group" aria-label="Fan positions">
             {positioned.map(({ entry, x, y }) => {
               const isOwn = ownId === entry.id;
@@ -161,9 +160,6 @@ export default function Arena({
               );
             })}
           </div>
-          <div className="arena-stage-music">
-            <StageMusic media={media} artistName={artist.name} />
-          </div>
         </div>
       </div>
 
@@ -176,6 +172,12 @@ export default function Arena({
           </button>
         </h2>
         <div id="stage-panel" className="arena-leaderboard-body" hidden={!panelOpen}>
+          {portrait && (
+            <p className="arena-photo-credit">
+              Photo by {portrait.author} · <a href={portrait.sourceUrl} target="_blank" rel="noreferrer">{portrait.title}</a>
+              {" · "}<a href={portrait.licenseUrl} target="_blank" rel="noreferrer">{portrait.license}</a> · cropped
+            </p>
+          )}
           {pinned.length > 0 && (
             <section className="arena-pinned" aria-label="Pinned fans">
               <h3>Pinned fans</h3>

@@ -26,13 +26,14 @@ function identity(name: string) {
   return name.normalize('NFKC').toLowerCase()
 }
 
+function cleanArtistName(name: string) {
+  return name.normalize('NFC').trim().replace(/\s+/gu, ' ')
+}
+
 export default function CardDialog({ name, artist, entry, initialFile, sharedStageId, onClose, onSaved }: CardDialogProps) {
-  const stageId = artist?.id
-  const stageName = artist?.name
   const [step, setStep] = useState<'upload' | 'reading' | 'review'>(entry ? 'review' : initialFile ? 'reading' : 'upload')
   const [fanName, setFanName] = useState(entry?.name ?? name ?? '')
   const [scan, setScan] = useState<ReadCard | null>(entry ?? null)
-  const [artistId, setArtistId] = useState(entry?.artistId)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(0)
   const [dragging, setDragging] = useState(false)
@@ -61,7 +62,6 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     readAbort.current?.abort()
     setError('')
     setScan(null)
-    setArtistId(undefined)
 
     if (!acceptedImageTypes.includes(file.type) || file.size === 0 || file.size > 12_000_000) {
       setError(inputError)
@@ -80,27 +80,27 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
       })
       if (controller.signal.aborted) return
 
-      const artistName = result.artistName?.normalize('NFC').trim().replace(/\s+/gu, ' ') ?? ''
+      const artistName = cleanArtistName(result.artistName ?? '')
       const rank = result.rank !== null && Number.isInteger(result.rank) &&
         result.rank > 0 && result.rank <= 1_000_000_000 ? result.rank : null
       const percentile = result.percentile !== null && result.percentile > 0 &&
         result.percentile <= 100 ? result.percentile : null
 
-      if (!/\p{L}/u.test(artistName) || Array.from(artistName).length > 100 || (rank === null && percentile === null)) {
+      if (rank === null && percentile === null) {
         setError(unreadableError)
         setStep('upload')
         return
       }
 
-      setScan({ artistName, percentile, rank })
-      setArtistId(stageId && stageName && identity(stageName) === identity(artistName) ? stageId : undefined)
+      const recognizedName = /[\p{L}\p{N}]/u.test(artistName) && Array.from(artistName).length <= 100 ? artistName : ''
+      setScan({ artistName: recognizedName, percentile, rank })
       setStep('review')
     } catch {
       if (controller.signal.aborted) return
       setError(unreadableError)
       setStep('upload')
     }
-  }, [stageId, stageName])
+  }, [])
 
   useEffect(() => {
     if (initialFile && !entry) void scanScreenshot(initialFile)
@@ -133,18 +133,25 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
       setError('Enter a display name.')
       return
     }
+    const artistName = cleanArtistName(scan.artistName)
+    if (!/[\p{L}\p{N}]/u.test(artistName) || Array.from(artistName).length > 100) {
+      setError('Enter the artist name printed on your card.')
+      return
+    }
+    const artistId = entry && identity(entry.artistName) === identity(artistName) ? entry.artistId
+      : artist && identity(artist.name) === identity(artistName) ? artist.id : undefined
 
     const controller = new AbortController()
     saveAbort.current = controller
     setSaving(true)
     setError('')
     try {
-      const response = await fetch('/api/entries', {
-        method: 'POST',
+      const response = await fetch(entry ? `/api/entries/${encodeURIComponent(entry.id)}` : '/api/entries', {
+        method: entry ? 'PATCH' : 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           name: cleanName,
-          artistName: scan.artistName,
+          artistName,
           percentile: scan.percentile,
           rank: scan.rank,
           ...(artistId ? { artistId } : {}),
@@ -170,7 +177,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     }
   }
 
-  const title = step === 'upload' ? 'Add your artist card' : step === 'reading' ? 'Reading your card' : entry ? 'Edit display name' : 'Review your card'
+  const title = step === 'upload' ? 'Add your artist card' : step === 'reading' ? 'Reading your card' : entry ? 'Edit your card' : 'Review your card'
 
   return (
     <dialog
@@ -187,7 +194,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
             <X size={24} aria-hidden="true" />
           </button>
         </header>
-        {!entry && <input className="card-dialog__file" ref={photoInput} type="file" accept={acceptedImageTypes.join(',')} onChange={chooseFile} />}
+        <input className="card-dialog__file" ref={photoInput} type="file" accept={acceptedImageTypes.join(',')} onChange={chooseFile} />
 
         {step === 'upload' && <>
           {error
@@ -215,8 +222,12 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
 
         {step === 'review' && scan && <form onSubmit={submit} className="card-dialog__form">
           {!entry && <p className="card-dialog__note">Check these details against your screenshot.</p>}
+          <label>
+            Artist
+            <input value={scan.artistName} onChange={(event) => setScan({ ...scan, artistName: event.target.value })}
+              autoComplete="off" maxLength={100} required disabled={saving} />
+          </label>
           <dl className="card-dialog__stats">
-            <div className="card-dialog__artist"><dt>Artist</dt><dd>{scan.artistName}</dd></div>
             {scan.rank !== null && <div><dt>Global fan rank</dt><dd>#{scan.rank.toLocaleString()}</dd></div>}
             {scan.percentile !== null && <div><dt>Top fan</dt><dd>{scan.percentile.toLocaleString(undefined, { maximumSignificantDigits: 21 })}%</dd></div>}
           </dl>
@@ -224,10 +235,10 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
             Display name
             <input value={fanName} onChange={(event) => setFanName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving} />
           </label>
-          <p className="card-dialog__notice">{entry ? 'This name appears on your public card.' : 'Your display name and card stats will be public on this artist’s stage.'}</p>
+          <p className="card-dialog__notice">Your display name and card stats appear on this artist’s stage.</p>
           {error && <p role="alert" className="card-dialog__error">{error}</p>}
           <div className="card-dialog__actions">
-            {!entry && <button type="button" className="card-dialog__text-button" onClick={() => photoInput.current?.click()} disabled={saving}>Replace screenshot</button>}
+            <button type="button" className="card-dialog__text-button" onClick={() => photoInput.current?.click()} disabled={saving}>Replace screenshot</button>
             <button type="submit" disabled={saving} className="card-dialog__ticket">
               {saving ? 'Saving…' : entry ? 'Save changes' : 'Publish card'} <ArrowUpRight size={19} aria-hidden="true" />
             </button>

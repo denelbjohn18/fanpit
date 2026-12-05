@@ -8,9 +8,17 @@ import { tursoDatabase } from './turso.ts';
 
 interface Result {
   name?: string | null;
-  artists?: Array<{ id: string; name: string }>;
+  artists?: Array<{ id: string; name: string; count: number }>;
   entries?: Array<{ id: string; name: string; avatarIndex: number }>;
-  entry?: { id: string; artistId: string; rank: number; createdAt: string; avatarIndex: number };
+  entry?: {
+    id: string;
+    artistId: string;
+    artistName: string;
+    percentile: number | null;
+    rank: number | null;
+    createdAt: string;
+    avatarIndex: number;
+  };
 }
 
 async function testDatabase() {
@@ -24,10 +32,10 @@ async function testDatabase() {
 test('an anonymous browser can correct a claim at its five-stage limit', async () => {
   const { client, db } = await testDatabase();
   try {
-    const origin = 'https://fan-roll-call.example';
+    const origin = 'https://fanpit.example';
     const me = await handleApiRequest(new Request(`${origin}/api/me`), db);
     assert.equal(me.headers.get('set-cookie'), null);
-    const post = (path: string, body: unknown, session?: string) => handleApiRequest(new Request(`${origin}/api/roll-call`, {
+    const post = (path: string, body: unknown, session?: string) => handleApiRequest(new Request(`${origin}/api/fanpit`, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(session ? { cookie: session } : {}) }, body: JSON.stringify(body),
     }), db, path);
 
@@ -73,8 +81,10 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
     assert.equal(Object.hasOwn(publicFan, 'owner_hash') || Object.hasOwn(publicFan, 'ownerHash'), false);
 
     const metadata = await stageMetadata(new URL(origin), db, first.artistId);
-    assert.match(metadata ?? '', /Björk &amp; &lt;Friends&gt;/u);
-    assert.match(metadata ?? '', /https:\/\/fan-roll-call\.example\/share\.png/u);
+    assert.match(metadata ?? '', /<title>Björk &amp; &lt;Friends&gt; Stage \| fanPit<\/title>/u);
+    assert.match(metadata ?? '', /https:\/\/fanpit\.example\/share\.png/u);
+    const legacyMetadata = await stageMetadata(new URL('https://fan-roll-call.vercel.app'), db, first.artistId);
+    assert.match(legacyMetadata ?? '', /https:\/\/fanpit-festival\.vercel\.app\/share\.png/u);
     const report = `/api/entries/${first.id}/report`;
     assert.equal((await post(report, { reason: 'Other' }, cookie)).status, 400);
     const strangerReport = await post(report, { reason: 'Other' });
@@ -92,6 +102,70 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
   }
 });
 
+test('only the card owner can move a misread card to the right stage', async () => {
+  const { client, db } = await testDatabase();
+  try {
+    const origin = 'https://fanpit.example';
+    const get = (path: string, cookie?: string) => handleApiRequest(new Request(origin + path, {
+      headers: cookie ? { cookie } : undefined,
+    }), db);
+    const write = (method: 'POST' | 'PATCH', path: string, body: unknown, cookie?: string, requestOrigin = origin) =>
+      handleApiRequest(new Request(origin + path, {
+        method, headers: { 'content-type': 'application/json', origin: requestOrigin, ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify(body),
+      }), db);
+    const misread = { name: 'QA fan', year: 2026, artistName: 'oll 56+', percentile: 0.6, rank: null };
+    const original = await write('POST', '/api/entries', misread);
+    assert.equal(original.status, 200);
+    const cookie = original.headers.get('set-cookie')?.split(';', 1)[0];
+    const source = (await original.json<Result>()).entry;
+    assert.ok(cookie && source);
+    assert.equal(source.rank, null);
+
+    const alreadyJoined = await write('POST', '/api/entries', { ...misread, artistName: 'Already Joined', rank: 55 }, cookie);
+    const existing = (await alreadyJoined.json<Result>()).entry;
+    assert.ok(existing);
+
+    const anotherOwner = await write('POST', '/api/entries', { ...misread, artistName: 'Another Artist' });
+    const strangerCookie = anotherOwner.headers.get('set-cookie')?.split(';', 1)[0];
+    assert.ok(strangerCookie);
+    const path = `/api/entries/${source.id}`;
+    const corrected = { ...misread, artistName: 'Future', rank: 1_260_919 };
+    assert.equal((await write('PATCH', path, corrected)).status, 404);
+    assert.equal((await write('PATCH', path, corrected, strangerCookie)).status, 404);
+    assert.equal((await write('PATCH', path, corrected, cookie, 'https://elsewhere.example')).status, 403);
+
+    const move = await write('PATCH', path, corrected, cookie);
+    assert.equal(move.status, 200);
+    const moved = (await move.json<Result>()).entry;
+    assert.ok(moved);
+    assert.equal(moved.id, source.id);
+    assert.equal(moved.createdAt, source.createdAt);
+    assert.equal(moved.avatarIndex, source.avatarIndex);
+    assert.notEqual(moved.artistId, source.artistId);
+    assert.equal(moved.artistName, 'Future');
+    assert.equal(moved.rank, 1_260_919);
+    assert.equal(moved.percentile, 0.6);
+
+    const empty = await get(`/api/stage/${source.artistId}/2026?pins=${source.id}`);
+    assert.deepEqual(await empty.json(), {
+      artist: { id: source.artistId, name: misread.artistName, count: 0 }, entries: [], highlighted: [], nextCursor: null,
+    });
+    const artists = (await (await get('/api/artists')).json<Result>()).artists;
+    assert.ok(artists);
+    assert.ok(artists.some(artist => artist.id === moved.artistId && artist.count === 1));
+    assert.ok(!artists.some(artist => artist.id === source.artistId));
+
+    const before = (await (await get('/api/me', cookie)).json<Result>()).entries;
+    assert.deepEqual(before?.map(entry => entry.id).sort(), [moved.id, existing.id].sort());
+    const duplicate = await write('PATCH', path, { ...corrected, artistId: existing.artistId, artistName: 'Already Joined', rank: 1 }, cookie);
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual((await (await get('/api/me', cookie)).json<Result>()).entries, before);
+  } finally {
+    client.close();
+  }
+});
+
 test('rate limits concurrent writes without retaining a raw address', async (context) => {
   const now = 1_800_500_005_001;
   context.mock.method(Date, 'now', () => now);
@@ -103,7 +177,7 @@ test('rate limits concurrent writes without retaining a raw address', async (con
     });
     const address = '203.0.113.9';
     const body = { name: 'QA fan', artistName: 'QA rate test', year: 2026, percentile: 0.005, rank: 32 };
-    const post = (session?: string) => handleApiRequest(new Request('https://fan-roll-call.example/api/entries', {
+    const post = (session?: string) => handleApiRequest(new Request('https://fanpit.example/api/entries', {
       method: 'POST', headers: { 'content-type': 'application/json', ...(session ? { cookie: session } : {}) }, body: JSON.stringify(body),
     }), db, undefined, address);
     const first = await post();

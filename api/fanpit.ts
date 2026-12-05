@@ -11,7 +11,7 @@ function database() {
 
 const db = database();
 const stagePath = /^\/stage\/([a-z0-9-]+)\/2026\/?$/;
-const defaultMetadata = `<title>Fan Roll Call · 2026</title>
+const defaultMetadata = `<title>fanPit · 2026</title>
   <meta name="description" content="Drop a Wrapped artist card and find your spot in the crowd. A festival built by fans.">`;
 
 async function stagePage(request: Request, url: URL, artistId: string, database: SqlDatabase | null) {
@@ -40,9 +40,12 @@ async function stagePage(request: Request, url: URL, artistId: string, database:
 export default {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const destination = url.pathname === '/api/roll-call' ? url.searchParams.get('__rollCallPath') : null;
-    const pathname = destination ?? url.pathname;
-    const stage = stagePath.exec(pathname);
+    const destination = url.pathname === '/api/fanpit' ? url.searchParams.get('__requestPath') : null;
+    if (destination) {
+      url.pathname = destination;
+      url.searchParams.delete('__requestPath');
+    }
+    const stage = stagePath.exec(url.pathname);
     if (stage) return stagePage(request, url, stage[1], db);
 
     if (!db) {
@@ -51,6 +54,7 @@ export default {
         headers: { 'cache-control': 'no-store' },
       });
     }
-    return handleApiRequest(request, db, pathname, request.headers.get('x-vercel-forwarded-for'));
+    const forwardedRequest = destination ? new Request(url, request) : request;
+    return handleApiRequest(forwardedRequest, db, undefined, request.headers.get('x-vercel-forwarded-for'));
   },
 };

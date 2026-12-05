@@ -1,6 +1,6 @@
-# Fan Roll Call
+# fanPit
 
-A public festival map and 360° crowd built from fan-submitted Spotify Wrapped 2026 artist cards. Visit the demo to explore the grounds without submitting a card. Join an artist stage with a display name and an artist card, then share the link to compare with friends.
+A public festival map and 360° crowd built from fan-submitted Spotify Wrapped 2026 artist cards. Visit [fanPit](https://fanpit-festival.vercel.app/) to explore the grounds without submitting a card. Join an artist stage with a display name and an artist card, then share the link to compare with friends.
 
 ## Run locally
 
@@ -18,6 +18,12 @@ npm run check
 npm test
 npm run build
 ```
+
+## Stage music
+
+The compact [Spotify Embed](https://developer.spotify.com/documentation/embeds) uses public tracks and artist links without developer credentials. A stage uses its selected track or its stored Spotify artist link. Other stages offer a Spotify search link.
+
+Entering from a stage on the map or lineup asks the Embed to start when ready. Visitors can use Spotify's Play button when the browser blocks autoplay or when they open a direct link. Spotify determines whether the player can stream the full track or a preview. Playback stops when visitors leave the stage.
 
 ## Deploy to Vercel
 
