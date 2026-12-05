@@ -224,7 +224,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           {!entry && <p className="card-dialog__note">Check these details against your screenshot.</p>}
           <label>
             Artist
-            <input value={scan.artistName} onChange={(event) => setScan({ ...scan, artistName: event.target.value })}
+            <input className="artist-name" value={scan.artistName} onChange={(event) => setScan({ ...scan, artistName: event.target.value })}
               autoComplete="off" maxLength={100} required disabled={saving} />
           </label>
           <dl className="card-dialog__stats">

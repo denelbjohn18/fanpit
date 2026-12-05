@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent } from 'react'
+import type { CSSProperties, MouseEvent, ReactElement } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, ArrowUpRight, List, MagnifyingGlass, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import Arena from './Arena'
@@ -476,7 +476,7 @@ export default function App() {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [confirmError, setConfirmError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState<string | ReactElement>('')
   const [justOpened, setJustOpened] = useState<string | null>(null)
   const musicIntent = useRef<string | null>(null)
   const [dive, setDive] = useState<Dive | null>(null)
@@ -580,7 +580,7 @@ export default function App() {
     if (confirm && dialog && !dialog.open) dialog.showModal()
   }, [confirm])
 
-  const announce = useCallback((message: string) => setToast(message), [])
+  const announce = useCallback((message: string | ReactElement) => setToast(message), [])
   const stageSettled = useCallback((artistId: string) => {
     setDive(current => current?.phase === 'cover' && current.artistId === artistId
       ? { ...current, phase: 'reveal' } : current)
@@ -643,6 +643,8 @@ export default function App() {
   function save(entry: Entry) {
     const existing = me.entries.some(item => item.id === entry.id)
     const moved = card?.entry && card.entry.artistId !== entry.artistId
+    const artistName = <span className="artist-name">{entry.artistName}</span>
+    const movedMessage = moved ? <>Card moved to {artistName}.</> : null
     setMe(previous => ({
       name: entry.name,
       entries: previous.entries.some(item => item.id === entry.id)
@@ -654,8 +656,8 @@ export default function App() {
     if (location.pathname === '/' || location.pathname === '/my-festival') {
       if (!existing || moved) setJustOpened(entry.artistId)
       const venue = STAGE_NAMES[me.entries.length]
-      announce(moved ? `Card moved to ${entry.artistName}.`
-        : existing ? 'Card updated.' : venue ? `${entry.artistName} is on at ${venue}.` : `${entry.artistName} was added.`)
+      announce(movedMessage ?? (existing ? 'Card updated.'
+        : venue ? <>{artistName} is on at {venue}.</> : <>{artistName} was added.</>))
       const focusId = card?.entry ? `edit-stage-${entry.artistId}` : `map-stage-${entry.artistId}`
       window.requestAnimationFrame(() => visible(focusId)?.focus({ preventScroll: true }))
       return
@@ -674,7 +676,7 @@ export default function App() {
         showCard: entry.percentile === null,
       },
     })
-    announce(moved ? `Card moved to ${entry.artistName}.` : card?.entry ? 'Card updated.' : 'You’re in the crowd.')
+    announce(movedMessage ?? (card?.entry ? 'Card updated.' : 'You’re in the crowd.'))
   }
 
   function openConfirm(next: Confirm) {
@@ -748,7 +750,9 @@ export default function App() {
             <h2 id="confirm-title">{confirm.action === 'remove' ? 'Remove this card?' : 'Report this card?'}</h2>
             <button className="icon-button" type="button" aria-label="Close" onClick={closeConfirm} disabled={busy}><X size={22} /></button>
           </div>
-          <p>{confirm.action === 'remove' ? `Your spot at the ${confirm.entry.artistName} stage will be removed.` : 'This sends the card to the festival operator for review.'}</p>
+          <p>{confirm.action === 'remove'
+            ? <>Your spot at the <span className="artist-name">{confirm.entry.artistName}</span> stage will be removed.</>
+            : 'This sends the card to the festival operator for review.'}</p>
           {confirmError && <p className="inline-error" role="alert">{confirmError}</p>}
           <div className="confirm-actions">
             <button className="button button-outline" type="button" onClick={closeConfirm} disabled={busy}>Cancel</button>

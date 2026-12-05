@@ -1,3 +1,16 @@
+@font-face {
+  font-family: 'Spotify Mix';
+  src: url('https://encore.scdn.co/fonts/SpotifyMixUI-Regular-76c92fb1a35c462f73429fa8865163eb.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Spotify Mix';
+  src: url('https://encore.scdn.co/fonts/SpotifyMixUI-Bold-09c45a3a0ce9d2971e62cb26e97760fb.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --ink: #161713;
@@ -12,6 +25,7 @@
   --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
   --festival-display: 'Festival Display', Impact, var(--display);
   --body: 'Barlow', system-ui, sans-serif;
+  --artist-font: 'Spotify Mix', var(--body);
   --gutter: 24px;
   --panel-width: clamp(232px, 34vw, 320px);
   --left-edge: max(var(--gutter), env(safe-area-inset-left));
@@ -29,6 +43,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100dvh; }
 button, input, select { font: inherit; }
+.artist-name { font-family: var(--artist-font); }
 button:enabled { cursor: pointer; }
 button:disabled { opacity: .55; }
 a { color: inherit; }
@@ -91,7 +106,7 @@ a { color: inherit; }
 .map-sign-name {
   overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  color: #ddd4c3; font: 900 .82rem/1.1 var(--festival-display); letter-spacing: .015em;
+  color: #ddd4c3; font: 700 .82rem/1.2 var(--artist-font);
 }
 .map-sign[data-stage-reveal] { animation: stage-reveal .72s ease-out both; }
 @keyframes stage-reveal {
@@ -172,7 +187,7 @@ a { color: inherit; }
 .stage-row:focus-visible { outline-offset: -3px; }
 .stage-row > svg { color: var(--muted); }
 .stage-name { display: grid; gap: 2px; min-width: 0; }
-.stage-name strong { font: 900 1.05rem/1.12 var(--festival-display); overflow-wrap: anywhere; }
+.stage-name strong { font: 700 1.05rem/1.2 var(--artist-font); overflow-wrap: anywhere; }
 .stage-name small { font: 500 .875rem/1.16 var(--body); color: var(--muted); }
 .stage-name .stage-venue { color: var(--wrapped-lavender); font-weight: 650; }
 .manage-row { display: flex; align-items: center; gap: 12px; padding: 0 15px 4px 50px; }

@@ -174,7 +174,7 @@ export default function Arena({
         <div id="stage-panel" className="arena-leaderboard-body" hidden={!panelOpen}>
           {portrait && (
             <p className="arena-photo-credit">
-              Photo by {portrait.author} · <a href={portrait.sourceUrl} target="_blank" rel="noreferrer">{portrait.title}</a>
+              Photo by {portrait.author} · <a className="artist-name" href={portrait.sourceUrl} target="_blank" rel="noreferrer">{portrait.title}</a>
               {" · "}<a href={portrait.licenseUrl} target="_blank" rel="noreferrer">{portrait.license}</a> · cropped
             </p>
           )}
