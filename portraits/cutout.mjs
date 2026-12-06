@@ -1,11 +1,10 @@
 import sharp from 'sharp'
-import { Tensor } from 'onnxruntime-node'
-import { portraitModels } from './models.mjs'
 
 const detectionSize = 320
 const maskSize = 256
 const stickerSize = 256
 const borderRadius = 14
+const maxPhotoPixels = 5_000_000
 const borderOffsets = []
 for (let y = -borderRadius; y <= borderRadius; y++) {
   for (let x = -borderRadius; x <= borderRadius; x++) {
@@ -22,7 +21,7 @@ function overlap(a, b) {
   return width * height / (a.w * a.h + b.w * b.h - width * height)
 }
 
-async function detect(session, pixels) {
+async function detect(session, pixels, Tensor) {
   const area = detectionSize ** 2
   const bgr = new Float32Array(area * 3)
   for (let i = 0; i < area; i++) {
@@ -87,33 +86,68 @@ function connectedHead(mask, x, y) {
   return seen
 }
 
-async function parseHead(session, rgb, face) {
+async function parseHead(session, rgb, face, Tensor) {
   const input = Float32Array.from(rgb, value => value / 255)
   const result = await session.run({ [session.inputNames[0]]: new Tensor('float32', input, [1, maskSize, maskSize, 3]) })
-  const logits = result[session.outputNames[0]].data
+  return headMask(result[session.outputNames[0]].data, face)
+}
+
+export function headMask(logits, face) {
   const area = maskSize ** 2
   const mask = new Uint8Array(area)
   const skin = new Uint8Array(area)
+  const [leftEye, rightEye, nose, leftMouth, rightMouth] = face.points
+  const mouthX = (leftMouth[0] + rightMouth[0]) / 2
+  const mouthY = (leftMouth[1] + rightMouth[1]) / 2
+  const eyeX = (leftEye[0] + rightEye[0]) / 2
+  const faceCenter = face.x + face.w / 2
+  const jawTop = mouthY + face.h * 0.08
+  const chinLimit = Math.min(face.y + face.h * 1.17, mouthY + face.h * 0.47)
+  if (chinLimit <= jawTop || mouthY <= Math.max(leftEye[1], rightEye[1])) return null
+  const mouthLeft = Math.min(leftMouth[0], rightMouth[0]) - face.w * 0.07
+  const mouthRight = Math.max(leftMouth[0], rightMouth[0]) + face.w * 0.07
+  let mouthPixels = 0
+  let mouthAccessories = 0
+
   for (let i = 0; i < area; i++) {
     const p = i * 6
     const hair = logits[p + 1]
     const faceSkin = logits[p + 3]
-    const other = Math.max(logits[p], logits[p + 2], logits[p + 4], logits[p + 5])
+    const accessory = logits[p + 5]
+    const nonHead = Math.max(logits[p], logits[p + 2], logits[p + 4])
     const y = Math.floor(i / maskSize)
     const x = i % maskSize
-    skin[i] = Number(faceSkin >= Math.max(other, hair))
-    // Round off long hair at the chin so it does not cross the illustrated torso.
-    const fromCenter = Math.min(1.4, Math.abs(x - face.x - face.w / 2) / face.w)
+    if (x >= mouthLeft && x <= mouthRight && Math.abs(y - mouthY) <= face.h * 0.07) {
+      mouthPixels++
+      if (accessory > Math.max(nonHead, hair, faceSkin)) mouthAccessories++
+    }
+    if (y > chinLimit || Math.abs(x - faceCenter) > face.w * 1.2) continue
+    // Taper the lower face around the mouth landmarks so a connected segment
+    // cannot grow down the neck or across the shoulders.
+    const jawDepth = Math.max(0, (y - jawTop) / (chinLimit - jawTop))
+    const jawCenter = mouthX + (mouthX - eyeX) * jawDepth
+    const insideJaw = jawDepth === 0 || Math.abs(x - jawCenter) <= face.w * 0.75 * Math.sqrt(1 - jawDepth ** 2)
+    const skinPixel = insideJaw && faceSkin >= Math.max(nonHead, hair, accessory)
+    const fromCenter = Math.abs(x - faceCenter) / face.w
     const hairBottom = face.y + face.h * (1.12 - 0.16 * fromCenter ** 2)
-    const partOfHead = faceSkin >= other || (hair >= other && y <= hairBottom)
-    const insideFace = x > face.x + face.w * 0.16 && x < face.x + face.w * 0.84 &&
-      y > face.y + face.h * 0.22 && y < face.y + face.h * 0.82
-    mask[i] = Number(partOfHead || (insideFace && logits[p + 5] === other && other > logits[p] + 1))
+    const hairPixel = y <= hairBottom && hair >= Math.max(nonHead, faceSkin, accessory)
+    // Glasses and hats can extend beyond the face box. Accessories below
+    // the nose are commonly microphones and cannot stand in for facial skin.
+    const headAccessory = fromCenter < 0.73 && y >= face.y - face.h * 0.30 && y <= nose[1] + face.h * 0.035
+    const accessoryPixel = headAccessory && accessory >= Math.max(nonHead, hair, faceSkin) && accessory > logits[p] + 1
+    skin[i] = Number(skinPixel)
+    mask[i] = Number(skinPixel || hairPixel || accessoryPixel)
   }
-  const head = connectedHead(mask, ...face.points[2])
+  if (mouthAccessories > mouthPixels * 0.08) return null
+  const head = connectedHead(mask, ...nose)
   let left = maskSize, right = 0, top = maskSize, bottom = 0
   let chin = 0
   let skinCount = 0
+  let chinCore = 0
+  const chinLeft = Math.ceil(mouthX - face.w * 0.15)
+  const chinRight = Math.ceil(mouthX + face.w * 0.15)
+  const chinTop = Math.ceil(mouthY + face.h * 0.06)
+  const chinBottom = Math.ceil(mouthY + face.h * 0.18)
   for (let i = 0; i < area; i++) {
     if (!head[i]) continue
     const x = i % maskSize
@@ -125,15 +159,18 @@ async function parseHead(session, rgb, face) {
     if (skin[i] && x >= face.x && x <= face.x + face.w) {
       chin = Math.max(chin, y)
       skinCount++
+      if (x >= chinLeft && x < chinRight && y >= chinTop && y < chinBottom) chinCore++
     }
   }
   const covers = ([x, y]) => x >= 0 && x < maskSize - 1 && y >= 0 && y < maskSize - 1 &&
     head[Math.round(y) * maskSize + Math.round(x)] === 1
-  const eyes = face.points.slice(0, 2)
+  const eyes = [leftEye, rightEye]
   const eyeTolerance = face.w * 0.05
   const eyeNearHead = ([x, y]) => covers([x, y]) || covers([x - eyeTolerance, y]) || covers([x + eyeTolerance, y])
+  const chinSamples = (chinRight - chinLeft) * (chinBottom - chinTop)
   if (left < 3 || top < 3 || right > maskSize - 4 || bottom > maskSize - 4 ||
       top > face.y + face.h * 0.3 || chin < face.y + face.h * 0.83 ||
+      chinCore < chinSamples * 0.75 ||
       skinCount < face.w * face.h * 0.28 || !eyes.some(covers) ||
       !eyes.every(eyeNearHead) || !face.points.slice(2).every(covers)) return null
 
@@ -202,7 +239,7 @@ async function sticker(rgb, mask, ratio, anchorX) {
 }
 
 export async function isolateHead(bytes) {
-  const original = await sharp(bytes, { limitInputPixels: 5_000_000, animated: false })
+  const original = await sharp(bytes, { limitInputPixels: maxPhotoPixels, animated: false })
     .autoOrient().removeAlpha().toColourspace('srgb')
     .resize(960, 960, { fit: 'inside', withoutEnlargement: true })
     .raw().toBuffer({ resolveWithObject: true }).catch(() => null)
@@ -210,9 +247,10 @@ export async function isolateHead(bytes) {
   const { width, height } = original.info
   if (Math.min(width, height) < 160 || Math.max(width / height, height / width) > 2.6) return null
   const image = sharp(original.data, { raw: { width, height, channels: 3 } })
+  const [{ Tensor }, { portraitModels }] = await Promise.all([import('onnxruntime-node'), import('./models.mjs')])
   const [detector, segmenter] = await portraitModels()
   const pixels = await image.clone().resize(detectionSize, detectionSize, { fit: 'fill' }).raw().toBuffer()
-  const face = await detect(detector, pixels)
+  const face = await detect(detector, pixels, Tensor)
   if (!face) return null
   const sx = width / detectionSize, sy = height / detectionSize
   const left = Math.max(0, Math.floor((face.x - face.w * 0.85) * sx))
@@ -230,6 +268,25 @@ export async function isolateHead(bytes) {
     w: face.w * mx, h: face.h * my,
     points: face.points.map(([x, y]) => [x * mx - offsetX, y * my - offsetY]),
   }
-  const head = await parseHead(segmenter, rgb, mapped)
+  const head = await parseHead(segmenter, rgb, mapped, Tensor)
   return head ? sticker(rgb, head, crop.width / crop.height, (mapped.points[3][0] + mapped.points[4][0]) / 2) : null
+}
+
+export async function renderReviewedHead(bytes, { reference, bounds, outline }) {
+  const photo = sharp(bytes, { limitInputPixels: maxPhotoPixels, animated: false })
+  const { width, height } = (await photo.metadata()).autoOrient
+  const [referenceWidth, referenceHeight] = reference
+  const [x, y, w, h] = bounds
+  const left = Math.round(x * width / referenceWidth)
+  const top = Math.round(y * height / referenceHeight)
+  const right = Math.round((x + w) * width / referenceWidth)
+  const bottom = Math.round((y + h) * height / referenceHeight)
+  const rgb = await photo.autoOrient().extract({ left, top, width: right - left, height: bottom - top })
+    .removeAlpha().toColourspace('srgb').resize(maskSize, maskSize, { fit: 'fill' }).raw().toBuffer()
+  const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${maskSize}" height="${maskSize}"
+    viewBox="${bounds.join(' ')}" preserveAspectRatio="none"><path fill="#fff" d="${outline}"/></svg>`)
+  const alpha = await sharp(svg).extractChannel('alpha').raw().toBuffer()
+  const head = Uint8Array.from(alpha, value => Number(value >= 128))
+  return sticker(rgb, { head, left: 0, top: 0, width: maskSize, height: maskSize },
+    (right - left) / (bottom - top), maskSize / 2)
 }

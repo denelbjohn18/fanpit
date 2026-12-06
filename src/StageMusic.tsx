@@ -6,6 +6,7 @@ import type { Artist } from './types'
 import './stage-music.css'
 
 const height = 80
+const readyTimeoutMs = 6000
 const playerPermissions = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture'
 
 function SpotifyPlayer({ path, artist, takeMusicIntent }: {
@@ -16,19 +17,27 @@ function SpotifyPlayer({ path, artist, takeMusicIntent }: {
   const container = useRef<HTMLDivElement>(null)
   const [useDirectEmbed, setUseDirectEmbed] = useState(false)
   const title = `Spotify player for ${artist.name}`
-  const url = `${spotifyOrigin}/${path}?theme=0`
+  const spotifyUrl = `${spotifyOrigin}/${path}`
 
   useEffect(() => {
     const host = container.current
     if (useDirectEmbed || !host) return
     let active = true
+    let readyTimeout: number | undefined
     let controller: SpotifyEmbedController | undefined
     const placeholder = document.createElement('div')
     host.append(placeholder)
 
+    function showDirectEmbed() {
+      if (!active) return
+      active = false
+      setUseDirectEmbed(true)
+    }
+
     void loadSpotifyEmbed().then(api => {
       if (!active) return
-      api.createController(placeholder, { url, width: '100%', height }, embed => {
+      readyTimeout = window.setTimeout(showDirectEmbed, readyTimeoutMs)
+      api.createController(placeholder, { url: `${spotifyUrl}?theme=0`, width: '100%', height }, embed => {
         if (!active) {
           embed.destroy()
           return
@@ -38,23 +47,26 @@ function SpotifyPlayer({ path, artist, takeMusicIntent }: {
         if (iframe) iframe.title = title
 
         embed.addListener('ready', () => {
+          window.clearTimeout(readyTimeout)
           if (active && takeMusicIntent(artist.id)) embed.play()
         })
       })
-    }).catch(() => {
-      if (active) setUseDirectEmbed(true)
-    })
+    }).catch(showDirectEmbed)
 
     return () => {
       active = false
+      window.clearTimeout(readyTimeout)
       controller?.destroy()
       host.replaceChildren()
     }
-  }, [artist.id, takeMusicIntent, title, url, useDirectEmbed])
+  }, [artist.id, spotifyUrl, takeMusicIntent, title, useDirectEmbed])
 
   return useDirectEmbed
-    ? <iframe src={`${spotifyOrigin}/embed/${path}?theme=0`} title={title} height={height}
-        width="100%" allow={playerPermissions} allowFullScreen />
+    ? <>
+        <iframe src={`${spotifyOrigin}/embed/${path}?theme=0`} title={title} height={height}
+          width="100%" allow={playerPermissions} allowFullScreen />
+        <a href={spotifyUrl} target="_blank" rel="noreferrer">Open in Spotify</a>
+      </>
     : <div className="stage-music-player" ref={container} />
 }
 

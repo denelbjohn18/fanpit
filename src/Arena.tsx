@@ -2,14 +2,14 @@ import { CaretDown, Flag, PushPin, ShareNetwork } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y, drawArena, fanRadius } from "./arena-art";
 import { compareFans, rankCrowdFans } from "./arena-ranking";
-import { useArtistPortrait } from "./artist-media";
 import { FanAvatar } from "./fan-avatar";
 import StagePerformer from "./StagePerformer";
-import type { Entry } from "./types";
+import type { ArtistPortrait, Entry } from "./types";
 import "./arena.css";
 
 type ArenaProps = {
   artist: { id: string; name: string };
+  portrait: ArtistPortrait | null;
   entries: Entry[];
   highlighted: Entry[];
   ownId?: string;
@@ -77,7 +77,7 @@ function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView
 }
 
 export default function Arena({
-  artist, entries, highlighted, ownId, spotlightId, revision, pins, onPin, onShare, onEdit, onReport, onMore,
+  artist, portrait, entries, highlighted, ownId, spotlightId, revision, pins, onPin, onShare, onEdit, onReport, onMore,
   demo = false, loadingMore = false, color, panelOpen, onPanelOpenChange,
 }: ArenaProps) {
   const scene = useRef<HTMLDivElement>(null);
@@ -85,7 +85,6 @@ export default function Arena({
   const art = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<ArtView>();
   const [selectedId, setSelectedId] = useState<string | null>(spotlightId ?? pins[0] ?? null);
-  const portrait = useArtistPortrait(artist.id);
 
   const fans = new Map([...highlighted, ...entries].map(entry => [entry.id, entry]));
   const ranked = [...fans.values()].sort(rankCrowdFans);

@@ -21,6 +21,7 @@ const acceptedImageTypes = ['image/png', 'image/jpeg', 'image/webp']
 const inputError = 'Choose a PNG, JPEG, or WebP screenshot under 12 MB.'
 const unreadableError = 'We couldn’t read the card. Try a full, clear screenshot of your Wrapped artist card.'
 const ambiguousError = 'More than one stage has this artist name. Open the correct stage and upload your screenshot from there.'
+const ambiguousLinkError = 'More than one stage has this artist name. Paste the artist’s Spotify link to select the right stage.'
 
 function identity(name: string) {
   return name.normalize('NFKC').toLowerCase()
@@ -35,6 +36,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
   const [enteredName, setEnteredName] = useState<string>()
   const fanName = enteredName ?? entry?.name ?? name ?? ''
   const [scan, setScan] = useState<ReadCard | null>(entry ?? null)
+  const [spotifyArtistUrl, setSpotifyArtistUrl] = useState('')
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(0)
   const [dragging, setDragging] = useState(false)
@@ -44,6 +46,10 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
   const stepHeading = useRef<HTMLHeadingElement>(null)
   const readAbort = useRef<AbortController | null>(null)
   const saveAbort = useRef<AbortController | null>(null)
+  const artistName = cleanArtistName(scan?.artistName ?? '')
+  const artistId = entry && identity(entry.artistName) === identity(artistName) ? entry.artistId
+    : artist && identity(artist.name) === identity(artistName) ? artist.id : undefined
+  const showSpotifyLink = !entry && !artistId
 
   useEffect(() => {
     const element = dialog.current
@@ -63,6 +69,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     readAbort.current?.abort()
     setError('')
     setScan(null)
+    setSpotifyArtistUrl('')
 
     if (!acceptedImageTypes.includes(file.type) || file.size === 0 || file.size > 12_000_000) {
       setError(inputError)
@@ -134,13 +141,11 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
       setError('Enter a display name.')
       return
     }
-    const artistName = cleanArtistName(scan.artistName)
     if (!/[\p{L}\p{N}]/u.test(artistName) || Array.from(artistName).length > 100) {
       setError('Enter the artist name printed on your card.')
       return
     }
-    const artistId = entry && identity(entry.artistName) === identity(artistName) ? entry.artistId
-      : artist && identity(artist.name) === identity(artistName) ? artist.id : undefined
+    const artistUrl = showSpotifyLink ? spotifyArtistUrl.trim() : ''
 
     const controller = new AbortController()
     saveAbort.current = controller
@@ -156,6 +161,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           percentile: scan.percentile,
           rank: scan.rank,
           ...(artistId ? { artistId } : {}),
+          ...(artistUrl ? { artistUrl } : {}),
           year: 2026,
           ...(sharedStageId && !entry ? { sharedStageId } : {}),
         }),
@@ -165,7 +171,8 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
       if (controller.signal.aborted) return
       if (!response.ok || !result.entry) {
         const failedMatch = response.status === 409 && result.error?.startsWith('Choose the artist stage')
-        setError(failedMatch ? ambiguousError : result.error || 'Your card couldn’t be saved. Try again in a moment.')
+        const matchError = showSpotifyLink ? ambiguousLinkError : ambiguousError
+        setError(failedMatch ? matchError : result.error || 'Your card couldn’t be saved. Try again in a moment.')
         return
       }
       dialog.current?.close()
@@ -225,9 +232,17 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           {!entry && <p className="card-dialog__note">Check these details against your screenshot.</p>}
           <label>
             Artist
-            <input className="artist-name" value={scan.artistName} onChange={(event) => setScan({ ...scan, artistName: event.target.value })}
-              autoComplete="off" maxLength={100} required disabled={saving} />
+            <input className="artist-name" value={scan.artistName} onChange={(event) => {
+              const value = event.target.value
+              if (identity(cleanArtistName(value)) !== identity(artistName)) setSpotifyArtistUrl('')
+              setScan({ ...scan, artistName: value })
+            }} autoComplete="off" maxLength={100} required disabled={saving} />
           </label>
+          {showSpotifyLink && <label>
+            Spotify artist link (optional)
+            <input type="url" value={spotifyArtistUrl} onChange={(event) => setSpotifyArtistUrl(event.target.value)}
+              autoComplete="off" placeholder="https://open.spotify.com/artist/…" maxLength={300} disabled={saving} />
+          </label>}
           <dl className="card-dialog__stats">
             {scan.rank !== null && <div><dt>Global fan rank</dt><dd>#{scan.rank.toLocaleString()}</dd></div>}
             {scan.percentile !== null && <div><dt>Top fan</dt><dd>{scan.percentile.toLocaleString(undefined, { maximumSignificantDigits: 21 })}%</dd></div>}

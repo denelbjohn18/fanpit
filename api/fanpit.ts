@@ -3,7 +3,7 @@ import { waitUntil } from '@vercel/functions';
 import { handleApiRequest, stageMetadata } from '../worker/handler.ts';
 import type { SqlDatabase } from '../worker/database.ts';
 import { tursoDatabase } from '../worker/turso.ts';
-import { resolvePortraitSubject, renderPortrait } from '../portraits/catalog.mjs';
+import { resolveStageMedia, renderPortrait } from '../portraits/catalog.mjs';
 
 function database() {
   const { TURSO_DATABASE_URL, TURSO_AUTH_TOKEN } = process.env;
@@ -28,7 +28,7 @@ async function stagePage(request: Request, url: URL, artistId: string, database:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#151513">
   ${metadata ?? defaultMetadata}
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64">
   <link rel="stylesheet" crossorigin href="/assets/app.css">
   <script type="module" crossorigin src="/assets/app.js"></script>
 </head>
@@ -58,6 +58,6 @@ export default {
     }
     const forwardedRequest = destination ? new Request(url, request) : request;
     return handleApiRequest(forwardedRequest, db, undefined, request.headers.get('x-vercel-forwarded-for'),
-      { waitUntil, resolve: resolvePortraitSubject, render: renderPortrait });
+      { waitUntil, resolve: resolveStageMedia, render: renderPortrait });
   },
 };

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { resolvePortraitSubject, renderPortrait } from './catalog.mjs'
+import { resolveStageMedia, renderPortrait } from './catalog.mjs'
 
 createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json')
@@ -23,7 +23,7 @@ createServer(async (req, res) => {
       chunks.push(chunk)
     }
     const input = JSON.parse(Buffer.concat(chunks).toString())
-    const result = req.url === '/resolve' ? await resolvePortraitSubject(input) : await renderPortrait(input.subject)
+    const result = req.url === '/resolve' ? await resolveStageMedia(input) : await renderPortrait(input.subject)
     res.end(JSON.stringify(result))
   } catch (error) {
     console.error('Portrait processing failed', error.message, error.cause?.message ?? '')

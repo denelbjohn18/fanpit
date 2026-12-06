@@ -9,6 +9,7 @@ import { tursoDatabase } from './turso.ts';
 
 interface Result {
   name?: string | null;
+  artist?: { id: string; name: string; count: number; spotifyId?: string };
   artists?: Array<{ id: string; name: string; count: number }>;
   entries?: Array<{ id: string; name: string; avatarIndex: number }>;
   entry?: {
@@ -27,7 +28,9 @@ async function testDatabase() {
   const first = await readFile(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8');
   const second = await readFile(new URL('../migrations/0002_write_rate_limits.sql', import.meta.url), 'utf8');
   const third = await readFile(new URL('../migrations/0003_artist_portraits.sql', import.meta.url), 'utf8');
-  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\nCOMMIT;`);
+  const fourth = await readFile(new URL('../migrations/0004_stage_media.sql', import.meta.url), 'utf8');
+  const fifth = await readFile(new URL('../migrations/0005_portrait_revisions.sql', import.meta.url), 'utf8');
+  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\n${fourth}\n${fifth}\nCOMMIT;`);
   return { client, db: tursoDatabase(client) };
 }
 
@@ -47,7 +50,7 @@ test('concurrent visits and stage aliases share one background cutout', { timeou
   };
   const runtime: PortraitRuntime = {
     waitUntil: job => { jobs.push(job); },
-    resolve: async () => { resolutions++; return 'Q23215'; },
+    resolve: async () => { resolutions++; return { subject: 'Q23215', spotifyId: null }; },
     render: async () => {
       renders++;
       rendering();
@@ -86,6 +89,18 @@ test('concurrent visits and stage aliases share one background cutout', { timeou
     assert.equal(image.headers.get('content-type'), 'image/webp');
     assert.match(image.headers.get('cache-control') ?? '', /immutable/);
     assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), webp);
+
+    const revisedImage = Buffer.concat([Buffer.from(webp, 'base64'), Buffer.from([1])]);
+    const revisedCredit = { ...credit, title: 'Alternate portrait' };
+    await client.execute({
+      sql: `INSERT INTO artist_portrait_revisions (subject_id, revision, webp, credit) VALUES ('Q23215', 2, ?, ?)`,
+      args: [revisedImage.toString('base64'), JSON.stringify(revisedCredit)],
+    });
+    const reissued = await portrait(first);
+    const nextUrl = '/api/portraits/Q23215/v2.webp';
+    assert.deepEqual(reissued, { ...data, portrait: { ...revisedCredit, url: nextUrl } });
+    assert.equal(Buffer.from(await (await get(data.portrait.url)).arrayBuffer()).toString('base64'), webp);
+    assert.deepEqual(Buffer.from(await (await get(nextUrl)).arrayBuffer()), revisedImage);
   } finally {
     finish();
     await Promise.all(jobs);
@@ -114,7 +129,7 @@ test('a missing source and a failed cutout are not retried on every visit', asyn
       waitUntil: job => { jobs.push(job); },
       resolve: async ({ name }) => {
         calls++;
-        return name === 'Failed Artist' ? 'Q12345' : null;
+        return name === 'Failed Artist' ? { subject: 'Q12345', spotifyId: null } : null;
       },
       render: async () => { calls++; throw new Error('Temporarily offline'); },
     };
@@ -129,6 +144,45 @@ test('a missing source and a failed cutout are not retried on every visit', asyn
     }
     assert.equal(calls, 3);
   } finally {
+    client.close();
+  }
+});
+
+test('publishing queues shared media and reuses a stage when the inferred Spotify link is supplied later', async () => {
+  const { client, db } = await testDatabase();
+  const jobs: Promise<void>[] = [];
+  const spotifyId = '4Z8W4fKeB5YxbusRsdQVPb';
+  const runtime: PortraitRuntime = {
+    waitUntil: job => { jobs.push(job); },
+    resolve: async (artist) => {
+      assert.deepEqual(artist, { name: 'Radiohead', spotifyId: null, subject: null });
+      return { subject: 'Q44190', spotifyId };
+    },
+    render: async () => null,
+  };
+  const origin = 'https://fanpit.example';
+  const add = (artistUrl?: string) => handleApiRequest(new Request(origin + '/api/entries', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ artistName: 'Radiohead', name: 'Mira', year: 2026, percentile: 0.5, rank: 10, artistUrl }),
+  }), db, undefined, null, runtime);
+  try {
+    const published = await add();
+    assert.equal(published.status, 200);
+    const { entry } = await published.json<Result>();
+    assert.ok(entry);
+    assert.equal(jobs.length, 1);
+    await Promise.all(jobs);
+
+    const get = (suffix: string) => handleApiRequest(new Request(`${origin}/api/stage/${entry.artistId}/${suffix}`), db);
+    const stage = await (await get('2026')).json<Result>();
+    assert.deepEqual(stage.artist, {
+      id: entry.artistId, name: 'Radiohead', count: 1, spotifyId,
+    });
+    assert.deepEqual(await (await get('portrait')).json(), { status: 'unavailable', spotifyId });
+    const linked = await add(`https://open.spotify.com/artist/${spotifyId}`);
+    assert.equal((await linked.json<Result>()).entry?.artistId, entry.artistId);
+  } finally {
+    await Promise.all(jobs);
     client.close();
   }
 });

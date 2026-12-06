@@ -2,7 +2,8 @@ import type { SqlDatabase } from './database.ts';
 import type { PortraitCredit } from '../src/types.ts';
 
 export interface PortraitProcessor {
-  resolve(artist: { name: string; spotifyId: string | null }): Promise<string | null>;
+  resolve(artist: { name: string; spotifyId: string | null; subject?: string | null }):
+    Promise<{ subject: string; spotifyId: string | null } | null>;
   render(subject: string): Promise<{ webp: string; credit: PortraitCredit } | null>;
 }
 
@@ -11,13 +12,15 @@ export interface PortraitRuntime extends PortraitProcessor {
 }
 
 const subjectPattern = /^Q[1-9]\d{0,14}$/;
+const spotifyIdPattern = /^[A-Za-z0-9]{22}$/;
 const lease = 120_000;
 const retryLater = 60 * 60 * 1000;
 const retryUnavailable = 7 * 24 * retryLater;
 
 type Job = { claim: string | null; nextAttempt: number };
-type Mapping = Job & { subject: string | null };
-type Portrait = Job & { credit: string | null };
+type StageArtist = { id: string; name: string; spotifyId?: string | null };
+type Mapping = Job & { subject: string | null; spotifyId: string | null };
+type Portrait = Job & { credit: string | null; revision: number };
 
 async function generate(
   db: SqlDatabase,
@@ -42,7 +45,8 @@ async function generate(
       if (result.webp.length > 43_692 || !/^UklGR[A-Za-z0-9+/]*={0,2}$/.test(result.webp) ||
           header.slice(8, 12) !== 'WEBP') throw new Error('Invalid portrait image');
     }
-  } catch {
+  } catch (error) {
+    console.warn('Portrait generation failed', { subject, error: error instanceof Error ? error.name : 'UnknownError' });
     result = null;
     cooldown = retryLater;
   }
@@ -54,29 +58,34 @@ async function generate(
 }
 
 async function resolve(
-  db: SqlDatabase, processor: PortraitProcessor, artist: { id: string; name: string; spotifyId?: string | null },
+  db: SqlDatabase, processor: PortraitProcessor, artist: StageArtist,
 ) {
   const now = Date.now();
   const claim = crypto.randomUUID();
   const acquired = await db.prepare(`INSERT INTO stage_portrait_subjects (artist_id, claim, next_attempt_at)
     VALUES (?, ?, ?) ON CONFLICT (artist_id) DO UPDATE
     SET claim = excluded.claim, next_attempt_at = excluded.next_attempt_at
-    WHERE stage_portrait_subjects.subject_id IS NULL AND stage_portrait_subjects.next_attempt_at <= ?
-    RETURNING artist_id`).bind(artist.id, claim, now + lease, now).first();
+    WHERE stage_portrait_subjects.next_attempt_at <= ? AND (stage_portrait_subjects.subject_id IS NULL
+      OR (? IS NULL AND stage_portrait_subjects.spotify_id IS NULL))
+    RETURNING subject_id AS subject`).bind(artist.id, claim, now + lease, now, artist.spotifyId ?? null)
+    .first<Pick<Mapping, 'subject'>>();
   if (!acquired) return;
 
-  let subject: string | null = null;
+  let identity: Awaited<ReturnType<PortraitProcessor['resolve']>> = null;
   let cooldown = retryUnavailable;
   try {
-    subject = await processor.resolve({ name: artist.name, spotifyId: artist.spotifyId ?? null });
-    if (subject && !subjectPattern.test(subject)) subject = null;
-  } catch {
+    identity = await processor.resolve({ name: artist.name, spotifyId: artist.spotifyId ?? null, subject: acquired.subject });
+    if (identity && !subjectPattern.test(identity.subject)) identity = null;
+  } catch (error) {
+    console.warn('Stage media lookup failed', { artistId: artist.id, error: error instanceof Error ? error.name : 'UnknownError' });
     cooldown = retryLater;
   }
-  const saved = await db.prepare(`UPDATE stage_portrait_subjects SET subject_id = ?, claim = NULL, next_attempt_at = ?
-    WHERE artist_id = ? AND claim = ? RETURNING artist_id`)
-    .bind(subject, Date.now() + cooldown, artist.id, claim).first();
-  if (saved && subject) await generate(db, processor, subject);
+  const spotifyId = identity?.spotifyId && spotifyIdPattern.test(identity.spotifyId) ? identity.spotifyId : null;
+  const saved = await db.prepare(`UPDATE stage_portrait_subjects SET
+      subject_id = COALESCE(subject_id, ?), spotify_id = COALESCE(spotify_id, ?), claim = NULL, next_attempt_at = ?
+    WHERE artist_id = ? AND claim = ? RETURNING subject_id AS subject`)
+    .bind(identity?.subject ?? null, spotifyId, Date.now() + cooldown, artist.id, claim).first<Pick<Mapping, 'subject'>>();
+  if (saved?.subject) await generate(db, processor, saved.subject);
 }
 
 function schedule(runtime: PortraitRuntime, job: Promise<void>) {
@@ -85,43 +94,53 @@ function schedule(runtime: PortraitRuntime, job: Promise<void>) {
   }));
 }
 
+export function warmStageMedia(db: SqlDatabase, artist: StageArtist, runtime?: PortraitRuntime) {
+  if (runtime) schedule(runtime, resolve(db, runtime, artist));
+}
+
 export async function stagePortraitStatus(
-  db: SqlDatabase, artist: { id: string; name: string; spotifyId?: string | null }, runtime?: PortraitRuntime,
+  db: SqlDatabase, artist: StageArtist, runtime?: PortraitRuntime,
 ) {
-  const mapping = await db.prepare(`SELECT subject_id AS subject, claim, next_attempt_at AS nextAttempt
+  const mapping = await db.prepare(`SELECT subject_id AS subject, spotify_id AS spotifyId, claim, next_attempt_at AS nextAttempt
     FROM stage_portrait_subjects WHERE artist_id = ?`).bind(artist.id).first<Mapping>();
   const now = Date.now();
+  const spotifyId = artist.spotifyId ?? mapping?.spotifyId;
+  const media = spotifyId ? { spotifyId } : {};
+  const needsLookup = !mapping?.subject || !spotifyId;
+  const startLookup = runtime && needsLookup && (!mapping || mapping.nextAttempt <= now);
+  const resolving = runtime && needsLookup && (startLookup || mapping?.claim);
+  if (startLookup) warmStageMedia(db, artist, runtime);
+  const details = resolving && !spotifyId ? { ...media, resolving: true as const } : media;
   if (mapping?.subject) {
     const subject = mapping.subject;
-    const photo = await db.prepare(`SELECT claim, next_attempt_at AS nextAttempt, credit
-      FROM artist_portraits WHERE subject_id = ?`).bind(subject).first<Portrait>();
+    const photo = await db.prepare(`SELECT p.claim, p.next_attempt_at AS nextAttempt,
+        COALESCE(r.credit, p.credit) AS credit, COALESCE(r.revision, 1) AS revision
+      FROM artist_portraits p LEFT JOIN artist_portrait_revisions r ON p.subject_id = r.subject_id
+      WHERE p.subject_id = ? ORDER BY r.revision DESC LIMIT 1`).bind(subject).first<Portrait>();
     if (photo?.credit) {
       return {
         status: 'ready' as const,
-        portrait: { ...JSON.parse(photo.credit) as PortraitCredit, url: `/api/portraits/${subject}/v1.webp` },
+        portrait: { ...JSON.parse(photo.credit) as PortraitCredit, url: `/api/portraits/${subject}/v${photo.revision}.webp` },
+        ...details,
       };
     }
     if (photo && photo.nextAttempt > now) {
-      return { status: photo.claim && runtime ? 'pending' : 'unavailable' };
+      return { status: photo.claim && runtime ? 'pending' : 'unavailable', ...details };
     }
     if (runtime) {
-      schedule(runtime, generate(db, runtime, subject));
-      return { status: 'pending' };
+      if (!startLookup) schedule(runtime, generate(db, runtime, subject));
+      return { status: 'pending', ...details };
     }
-  } else if (runtime) {
-    if (!mapping || mapping.nextAttempt <= now) {
-      schedule(runtime, resolve(db, runtime, artist));
-      return { status: 'pending' };
-    }
-    if (mapping.claim) return { status: 'pending' };
   }
-  return { status: 'unavailable' };
+  return { status: resolving ? 'pending' : 'unavailable', ...media };
 }
 
-export async function portraitImage(db: SqlDatabase, subject: string) {
+export async function portraitImage(db: SqlDatabase, subject: string, revision: number) {
   if (!subjectPattern.test(subject)) return null;
-  const row = await db.prepare('SELECT webp FROM artist_portraits WHERE subject_id = ? AND webp IS NOT NULL')
-    .bind(subject).first<{ webp: string }>();
+  const image = revision === 1
+    ? db.prepare('SELECT webp FROM artist_portraits WHERE subject_id = ? AND webp IS NOT NULL').bind(subject)
+    : db.prepare('SELECT webp FROM artist_portrait_revisions WHERE subject_id = ? AND revision = ?').bind(subject, revision);
+  const row = await image.first<{ webp: string }>();
   if (!row) return null;
   const raw = atob(row.webp);
   const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));

@@ -3,6 +3,7 @@ import type { CSSProperties, MouseEvent, ReactElement } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, ArrowUpRight, List, MagnifyingGlass, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import Arena from './Arena'
+import { useStageMedia } from './artist-media'
 import StageMusic from './StageMusic'
 import Venue from './Venue'
 import FestivalEntrance from './FestivalEntrance'
@@ -404,6 +405,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled,
   }
 
   const currentStage = stage?.artist.id === artistId ? stage : null
+  const media = useStageMedia(currentStage?.artist.id)
   const entries = currentStage ? [...new Map([...currentStage.entries, ...extra].map(entry => [entry.id, entry])).values()] : []
   const highlighted = currentStage ? [...new Map([
     ...currentStage.highlighted,
@@ -415,7 +417,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled,
   useEffect(() => {
     if (arrived) onSettled(artistId)
   }, [arrived, artistId, onSettled])
-  const performer = demoArtist ?? musicArtist
+  const performer = demoArtist ?? (musicArtist?.id === artistId ? musicArtist : null)
 
   return (
     <main id="main-content" tabIndex={-1} className="festival-page page-stage" data-panel-open={panelOpen} aria-label={currentStage?.artist.name ?? demoArtist?.name ?? 'Artist stage'} style={{ '--stage-color': color } as CSSProperties}>
@@ -428,6 +430,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled,
       {currentStage ? (
         <Arena
           artist={currentStage.artist}
+          portrait={media?.portrait ?? null}
           entries={entries}
           highlighted={highlighted}
           ownId={own?.id}
@@ -452,7 +455,8 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled,
           {error && <button className="button button-outline" type="button" onClick={() => { setError(''); setRetry(value => value + 1) }}>Try again</button>}
         </div>
       )}
-      {performer && <StageMusic artist={performer} takeMusicIntent={takeMusicIntent} />}
+      {performer && <StageMusic artist={media?.spotifyId ? { ...performer, spotifyId: media.spotifyId } : performer}
+        takeMusicIntent={takeMusicIntent} />}
     </main>
   )
 }

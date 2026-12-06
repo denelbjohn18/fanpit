@@ -1,6 +1,6 @@
 import { shareOrigin } from '../src/site-origin.ts';
 import type { SqlDatabase } from './database.ts';
-import { portraitImage, stagePortraitStatus, type PortraitRuntime } from './portraits.ts';
+import { portraitImage, stagePortraitStatus, warmStageMedia, type PortraitRuntime } from './portraits.ts';
 
 const YEAR = 2026;
 const PAGE_SIZE = 24;
@@ -204,12 +204,13 @@ function spotifyIdFrom(value: unknown) {
 
 async function resolveArtist(db: SqlDatabase, name: string, selectedId: unknown, spotifyId: string | null) {
   const identity = identityKey(name);
-  const fields = 'id, name, identity_key AS identityKey, spotify_id AS spotifyId';
+  const fields = 'a.id, a.name, a.identity_key AS identityKey, COALESCE(a.spotify_id, m.spotify_id) AS spotifyId';
+  const artists = 'artists a LEFT JOIN stage_portrait_subjects m ON m.artist_id = a.id';
   if (selectedId !== undefined && selectedId !== null && selectedId !== '') {
     if (typeof selectedId !== 'string' || !ARTIST_ID.test(selectedId)) {
       throw new RequestError(400, 'Select a valid artist.');
     }
-    const artist = await db.prepare(`SELECT ${fields} FROM artists WHERE id = ?`)
+    const artist = await db.prepare(`SELECT ${fields} FROM ${artists} WHERE a.id = ?`)
       .bind(selectedId).first<ArtistRecord>();
     if (!artist || artist.identityKey !== identity || (spotifyId && spotifyId !== artist.spotifyId)) {
       throw new RequestError(409, 'The artist details do not match the selected stage.');
@@ -218,10 +219,18 @@ async function resolveArtist(db: SqlDatabase, name: string, selectedId: unknown,
   }
 
   if (!spotifyId) {
-    const { results } = await db.prepare(`SELECT ${fields} FROM artists WHERE identity_key = ? LIMIT 2`)
+    const { results } = await db.prepare(`SELECT ${fields} FROM ${artists} WHERE a.identity_key = ? LIMIT 2`)
       .bind(identity).all<ArtistRecord>();
     if (results.length > 1) throw new RequestError(409, 'Choose the artist stage or include its Spotify link.');
     if (results[0]) return results[0];
+  } else {
+    const artist = await db.prepare(`SELECT ${fields} FROM ${artists} WHERE a.spotify_id = ? OR (
+      a.spotify_id IS NULL AND a.identity_key = ? AND m.spotify_id = ?
+    ) ORDER BY a.spotify_id IS NULL LIMIT 1`).bind(spotifyId, identity, spotifyId).first<ArtistRecord>();
+    if (artist && artist.identityKey !== identity) {
+      throw new RequestError(409, 'The Spotify link belongs to a stage listed under a different name.');
+    }
+    if (artist) return artist;
   }
 
   const id = crypto.randomUUID();
@@ -229,8 +238,8 @@ async function resolveArtist(db: SqlDatabase, name: string, selectedId: unknown,
     VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
     .bind(id, name, identity, searchKey(name), spotifyId).run();
   const artist = spotifyId
-    ? await db.prepare(`SELECT ${fields} FROM artists WHERE spotify_id = ?`).bind(spotifyId).first<ArtistRecord>()
-    : await db.prepare(`SELECT ${fields} FROM artists WHERE identity_key = ? AND spotify_id IS NULL`)
+    ? await db.prepare(`SELECT ${fields} FROM ${artists} WHERE a.spotify_id = ?`).bind(spotifyId).first<ArtistRecord>()
+    : await db.prepare(`SELECT ${fields} FROM ${artists} WHERE a.identity_key = ? AND a.spotify_id IS NULL`)
       .bind(identity).first<ArtistRecord>();
   if (!artist || artist.identityKey !== identity) {
     throw new RequestError(409, 'The Spotify link belongs to a stage listed under a different name.');
@@ -256,7 +265,7 @@ function parseClaim(body: Record<string, unknown>) {
   return { name, artistName, artistId: body.artistId, spotifyId, percentile, rank };
 }
 
-async function addEntry(request: Request, url: URL, db: SqlDatabase) {
+async function addEntry(request: Request, url: URL, db: SqlDatabase, portraits?: PortraitRuntime) {
   const body = await readJson(request);
   const claim = parseClaim(body);
   const existingSession = session(request);
@@ -287,12 +296,13 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
     const revoked = await db.prepare(`SELECT ${SESSION_REVOKED} AS revoked`).bind(revokedKey, time).first<{ revoked: number }>();
     throw new RequestError(409, revoked?.revoked ? SESSION_REVOKED_MESSAGE : 'This entry is unavailable.');
   }
+  warmStageMedia(db, artist, portraits);
   console.info(JSON.stringify({ event: 'card_published', fromSharedStage: body.sharedStageId === artist.id }));
   const response = json({ entry: { ...entry, artistName: artist.name } });
   return existingSession ? response : setSession(response, token, url);
 }
 
-async function editEntry(request: Request, db: SqlDatabase, id: string) {
+async function editEntry(request: Request, db: SqlDatabase, id: string, portraits?: PortraitRuntime) {
   const token = session(request);
   if (!token) throw new RequestError(404, 'Entry not found.');
   const owner = [id, await hashToken(token), YEAR] as const;
@@ -315,6 +325,7 @@ async function editEntry(request: Request, db: SqlDatabase, id: string) {
     throw error;
   }
   if (!entry) throw new RequestError(404, 'Entry not found.');
+  warmStageMedia(db, artist, portraits);
   return json({ entry: { ...entry, artistName: artist.name } });
 }
 
@@ -366,7 +377,8 @@ async function getArtists(url: URL, db: SqlDatabase) {
 }
 
 function getArtist(db: SqlDatabase, artistId: string) {
-  return db.prepare(`SELECT a.id, a.name, a.spotify_id AS spotifyId, COUNT(e.id) AS count FROM artists a
+  return db.prepare(`SELECT a.id, a.name, COALESCE(a.spotify_id, m.spotify_id) AS spotifyId, COUNT(e.id) AS count FROM artists a
+    LEFT JOIN stage_portrait_subjects m ON m.artist_id = a.id
     LEFT JOIN entries e ON e.artist_id = a.id AND e.year = ? AND e.hidden_at IS NULL
     WHERE a.id = ? GROUP BY a.id`).bind(YEAR, artistId).first<ArtistSummary>();
 }
@@ -492,9 +504,9 @@ export async function handleApiRequest(
       return await deleteMe(request, url, db, remoteAddress);
     }
     if (method === 'GET') {
-      const asset = /^\/api\/portraits\/(Q\d+)\/v1\.webp$/.exec(pathname);
+      const asset = /^\/api\/portraits\/(Q\d+)\/v([1-9]\d{0,8})\.webp$/.exec(pathname);
       if (asset) {
-        const response = await portraitImage(db, asset[1]);
+        const response = await portraitImage(db, asset[1], Number(asset[2]));
         if (response) return response;
         throw new RequestError(404, 'Portrait not found.');
       }
@@ -511,7 +523,7 @@ export async function handleApiRequest(
     if (method === 'POST' && pathname === '/api/entries') {
       requireSameOrigin(request, url);
       await allowWrite(request, url, db, remoteAddress);
-      return await addEntry(request, url, db);
+      return await addEntry(request, url, db, portraits);
     }
 
     const stage = /^\/api\/stage\/([a-z0-9-]+)\/2026$/.exec(pathname);
@@ -529,7 +541,7 @@ export async function handleApiRequest(
       if (method === 'PATCH' && !entry[2]) {
         requireSameOrigin(request, url);
         await allowWrite(request, url, db, remoteAddress);
-        return await editEntry(request, db, entry[1]);
+        return await editEntry(request, db, entry[1], portraits);
       }
       if (method === 'DELETE' && !entry[2]) {
         requireSameOrigin(request, url);
