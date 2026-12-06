@@ -6,12 +6,15 @@ import Arena from './Arena'
 import StageMusic from './StageMusic'
 import Venue from './Venue'
 import FestivalEntrance from './FestivalEntrance'
+import { LandingDialog } from './LandingUtilities'
+import type { LandingPanel } from './LandingUtilities'
 import { MAIN_ENTRY_LIME, MAP_HEIGHT, MAP_STAGE_ANCHORS, MAP_WIDTH, STAGE_COLORS, STAGE_NAMES } from './map-art'
 import { shareOrigin } from './site-origin'
 import { loadSpotifyEmbed } from './spotify-embed'
 import type { Artist, Entry, Festival, Stage } from './types'
 
 const CardDialog = lazy(() => import('./CardDialog'))
+const skipAnimationKey = 'fanpit:skip-entrance-animation'
 const groundsColors = { '--main-entry-lime': MAIN_ENTRY_LIME } as CSSProperties
 const demoArtists: Artist[] = [
   { id: 'demo-future', name: 'Future', count: 12 },
@@ -471,6 +474,11 @@ function visible(id: string) {
 
 export default function App() {
   const [me, setMe] = useState<Festival>({ name: null, entries: [] })
+  const [profileStatus, setProfileStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [landingPanel, setLandingPanel] = useState<LandingPanel | null>(null)
+  const [skipAnimation, setSkipAnimation] = useState(() => {
+    try { return localStorage.getItem(skipAnimationKey) === 'true' } catch { return false }
+  })
   const [revision, setRevision] = useState(0)
   const [card, setCard] = useState<Dialog | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -501,8 +509,10 @@ export default function App() {
   useEffect(() => {
     let active = true
     request<Festival>('/api/me').then(value => {
-      if (active) setMe(value)
-    }).catch(() => {})
+      if (!active) return
+      setMe(value)
+      setProfileStatus('ready')
+    }).catch(() => { if (active) setProfileStatus('unavailable') })
     return () => { active = false }
   }, [revision])
 
@@ -684,6 +694,25 @@ export default function App() {
     setConfirm(next)
   }
 
+  function changeSkipAnimation(value: boolean) {
+    setSkipAnimation(value)
+    try {
+      if (value) localStorage.setItem(skipAnimationKey, 'true')
+      else localStorage.removeItem(skipAnimationKey)
+    } catch {
+      // The preference still applies in this tab if the browser blocks storage.
+    }
+  }
+
+  async function deleteMyData() {
+    await request('/api/me', { method: 'DELETE' })
+    setMe({ name: null, entries: [] })
+    setProfileStatus('ready')
+    setJustOpened(null)
+    changeSkipAnimation(false)
+    setRevision(current => current + 1)
+  }
+
   function closeConfirm() {
     confirmRef.current?.close()
     setConfirm(null)
@@ -726,7 +755,9 @@ export default function App() {
       <div className="festival-shell" inert={isDiving} data-dive={dive?.phase} data-camera={dive?.camera ? '' : undefined} style={dive?.camera}>
         {location.pathname !== '/' && <a className="skip-link" href="#main-content">Skip to festival</a>}
         <Routes>
-          <Route path="/" element={<FestivalEntrance><Grounds key="grounds" personal {...groundsProps} /></FestivalEntrance>} />
+          <Route path="/" element={<FestivalEntrance skipAnimation={skipAnimation} onOpenPanel={setLandingPanel}>
+            <Grounds key="grounds" personal {...groundsProps} />
+          </FestivalEntrance>} />
           <Route path="/my-festival" element={<Grounds key="mine" personal {...groundsProps} />} />
           <Route path="/all-stages" element={<Grounds key="public" personal={false} {...groundsProps} />} />
           <Route path="/stage/:artistId/2026" element={<StageView key={location.pathname} onBack={backToGrounds} me={me} revision={revision} onAdd={add} onSettled={stageSettled} onReport={id => openConfirm({ action: 'report', id })} announce={announce} takeMusicIntent={takeMusicIntent} />} />
@@ -744,6 +775,9 @@ export default function App() {
       {card && <Suspense fallback={null}>
         <CardDialog initialFile={card.initialFile} name={me.name} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} />
       </Suspense>}
+      {landingPanel && <LandingDialog panel={landingPanel} onClose={() => setLandingPanel(null)}
+        profile={profileStatus === 'ready' ? me : profileStatus} skipAnimation={skipAnimation}
+        onSkipAnimationChange={changeSkipAnimation} onDelete={deleteMyData} />}
       {confirm && (
         <dialog ref={confirmRef} className="confirm-dialog" aria-labelledby="confirm-title" onCancel={event => { event.preventDefault(); if (!busy) closeConfirm() }}>
           <div className="confirm-heading">

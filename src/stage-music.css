@@ -37,8 +37,9 @@
   overflow-wrap: anywhere;
 }
 
-@media (orientation: landscape) and (width > 660px) and (height < 440px) {
-  .page-stage:has(.stage-music) .arena-leaderboard {
-    max-height: min(62%, calc(100% - var(--top-edge) - var(--bottom-edge) - 120px));
+@media (orientation: landscape) and (height < 440px) {
+  .stage-music {
+    inset-inline: var(--left-edge) auto;
+    width: min(232px, calc(50% - var(--left-edge) - 40px));
   }
 }

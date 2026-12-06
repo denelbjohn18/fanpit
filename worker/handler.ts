@@ -7,6 +7,7 @@ const PAGE_SIZE = 24;
 const COOKIE_NAME = 'roll_call_session';
 const MAX_JSON_BYTES = 4_096;
 const WRITE_WINDOW_MS = 600_000;
+const SESSION_REVOCATION_MS = 600_000;
 const SESSION_WRITE_LIMIT = 24;
 const NETWORK_WRITE_LIMIT = 100;
 const NO_ADDRESS_WRITE_LIMIT = 160;
@@ -19,6 +20,8 @@ const ENTRY_FIELDS = `e.id, e.artist_id AS artistId, a.name AS artistName, e.nam
   e.percentile, e.rank, e.year, e.created_at AS createdAt, ${AVATAR_FIELD}`;
 const RETURNED_ENTRY_FIELDS = `id, artist_id AS artistId, name, percentile, rank, year, created_at AS createdAt, ${AVATAR_FIELD}`;
 const SORT_FIELDS = 'COALESCE(e.percentile, 101), COALESCE(e.rank, 1000000001), e.created_at, e.id';
+const SESSION_REVOKED = 'EXISTS (SELECT 1 FROM write_rate_limits WHERE bucket = ? AND expires_at > ?)';
+const SESSION_REVOKED_MESSAGE = 'This browser’s Fan Pit data was deleted. Please try again.';
 
 interface Entry {
   id: string;
@@ -123,15 +126,20 @@ function session(request: Request) {
   return token && ENTRY_ID.test(token) ? token : null;
 }
 
-function setSession(response: Response, token: string, url: URL) {
+function setSession(response: Response, token: string | null, url: URL) {
   const secure = url.protocol === 'https:' ? '; Secure' : '';
-  response.headers.set('set-cookie', `${COOKIE_NAME}=${token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secure}`);
+  const maxAge = token ? 31_536_000 : 0;
+  response.headers.set('set-cookie', `${COOKIE_NAME}=${token ?? ''}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`);
   return response;
 }
 
 async function hashToken(token: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function deletionKey(token: string) {
+  return hashToken(`deleted-session:${token}`);
 }
 
 async function allowWrite(request: Request, url: URL, db: SqlDatabase, remoteAddress?: string | null) {
@@ -253,20 +261,21 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
   const claim = parseClaim(body);
   const existingSession = session(request);
   const token = existingSession ?? crypto.randomUUID();
-  const ownerHash = await hashToken(token);
+  const [ownerHash, revokedKey] = await Promise.all([hashToken(token), deletionKey(token)]);
   const artist = await resolveArtist(db, claim.artistName, claim.artistId, claim.spotifyId);
-  const now = new Date().toISOString();
+  const time = Date.now();
+  const now = new Date(time).toISOString();
   let entry: Omit<Entry, 'artistName'> | null;
   try {
     entry = await db.prepare(`INSERT INTO entries
       (id, owner_hash, artist_id, name, percentile, rank, year, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT ${SESSION_REVOKED}
       ON CONFLICT (owner_hash, artist_id, year) DO UPDATE SET
         name = excluded.name, percentile = excluded.percentile, rank = excluded.rank,
         updated_at = excluded.updated_at
       WHERE entries.hidden_at IS NULL
       RETURNING ${RETURNED_ENTRY_FIELDS}`)
-      .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now)
+      .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now, revokedKey, time)
       .first<Omit<Entry, 'artistName'>>();
   } catch (error) {
     if (error instanceof Error && error.message.includes('active_stage_limit')) {
@@ -274,7 +283,10 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase) {
     }
     throw error;
   }
-  if (!entry) throw new RequestError(409, 'This entry is unavailable.');
+  if (!entry) {
+    const revoked = await db.prepare(`SELECT ${SESSION_REVOKED} AS revoked`).bind(revokedKey, time).first<{ revoked: number }>();
+    throw new RequestError(409, revoked?.revoked ? SESSION_REVOKED_MESSAGE : 'This entry is unavailable.');
+  }
   console.info(JSON.stringify({ event: 'card_published', fromSharedStage: body.sharedStageId === artist.id }));
   const response = json({ entry: { ...entry, artistName: artist.name } });
   return existingSession ? response : setSession(response, token, url);
@@ -319,6 +331,24 @@ async function getMe(request: Request, db: SqlDatabase) {
     return current;
   }, null);
   return json({ name: latest?.name ?? null, entries: rows.map(({ updatedAt, ...entry }) => entry) });
+}
+
+async function deleteMe(request: Request, url: URL, db: SqlDatabase, remoteAddress?: string | null) {
+  const token = session(request);
+  if (token) {
+    await allowWrite(request, url, db, remoteAddress);
+    const [owner, revokedKey] = await Promise.all([hashToken(token), deletionKey(token)]);
+    await db.batch([
+      // Keep in-flight writes from recreating data after this transaction commits.
+      db.prepare(`INSERT INTO write_rate_limits (bucket, hits, expires_at) VALUES (?, 1, ?)
+        ON CONFLICT (bucket) DO UPDATE SET expires_at = MAX(write_rate_limits.expires_at, excluded.expires_at)`)
+        .bind(revokedKey, Date.now() + SESSION_REVOCATION_MS),
+      db.prepare(`DELETE FROM reports WHERE reporter_hash = ? OR entry_id IN (SELECT id FROM entries WHERE owner_hash = ?)`)
+        .bind(owner, owner),
+      db.prepare('DELETE FROM entries WHERE owner_hash = ?').bind(owner),
+    ]);
+  }
+  return setSession(json({ ok: true }), null, url);
 }
 
 async function getArtists(url: URL, db: SqlDatabase) {
@@ -398,16 +428,20 @@ async function reportEntry(request: Request, url: URL, db: SqlDatabase, id: stri
   const reason = requestText((await readJson(request)).reason, 'report reason', 240);
   const existingSession = session(request);
   const token = existingSession ?? crypto.randomUUID();
-  const reporterHash = await hashToken(token);
-  const [inserted, target] = await db.batch<{ ownerHash: string }>([
+  const [reporterHash, revokedKey] = await Promise.all([hashToken(token), deletionKey(token)]);
+  const time = Date.now();
+  const [, lookup] = await db.batch<{ ownerHash: string | null; revoked: number }>([
     db.prepare(`INSERT INTO reports (entry_id, reporter_hash, reason, created_at)
       SELECT id, ?, ?, ? FROM entries WHERE id = ? AND hidden_at IS NULL AND owner_hash != ?
+        AND NOT ${SESSION_REVOKED}
       ON CONFLICT (entry_id, reporter_hash) DO NOTHING`)
-      .bind(reporterHash, reason, new Date().toISOString(), id, reporterHash),
-    db.prepare('SELECT owner_hash AS ownerHash FROM entries WHERE id = ? AND hidden_at IS NULL').bind(id),
+      .bind(reporterHash, reason, new Date(time).toISOString(), id, reporterHash, revokedKey, time),
+    db.prepare(`SELECT (SELECT owner_hash FROM entries WHERE id = ? AND hidden_at IS NULL) AS ownerHash,
+      ${SESSION_REVOKED} AS revoked`).bind(id, revokedKey, time),
   ]);
-  const targetOwner = target.results[0]?.ownerHash;
-  if (!inserted.meta.changes && !targetOwner) throw new RequestError(404, 'Entry not found.');
+  const { ownerHash: targetOwner, revoked } = lookup.results[0];
+  if (revoked) throw new RequestError(409, SESSION_REVOKED_MESSAGE);
+  if (!targetOwner) throw new RequestError(404, 'Entry not found.');
   if (targetOwner === reporterHash) throw new RequestError(400, 'You can remove your own entry from your stages.');
   const response = json({ ok: true });
   return existingSession ? response : setSession(response, token, url);
@@ -453,6 +487,10 @@ export async function handleApiRequest(
   try {
     if (method === 'GET' && pathname === '/api/artists') return await getArtists(url, db);
     if (method === 'GET' && pathname === '/api/me') return await getMe(request, db);
+    if (method === 'DELETE' && pathname === '/api/me') {
+      requireSameOrigin(request, url);
+      return await deleteMe(request, url, db, remoteAddress);
+    }
     if (method === 'GET') {
       const asset = /^\/api\/portraits\/(Q\d+)\/v1\.webp$/.exec(pathname);
       if (asset) {

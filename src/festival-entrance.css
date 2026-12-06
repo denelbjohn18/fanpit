@@ -36,30 +36,24 @@
   z-index: 3;
   inset: 0;
   display: grid;
+  grid-template-rows: 1fr auto 1fr;
   place-items: center;
   padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(110px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   isolation: isolate;
   overflow: clip;
   color: var(--poster-paper);
-  background:
-    radial-gradient(ellipse 37% 19% at 50% 100%, #141320ed 17%, transparent 100%),
-    radial-gradient(ellipse at 50% 43%, #171a1560, transparent 57%),
-    url('/festival-poster.webp') center bottom / cover no-repeat,
-    #171a15;
+  background: #1f1532 url('/festival-contours.webp') center / 100% 100% no-repeat;
   transform: translateY(calc(-20dvh * var(--poster-exit))) scale(calc(1 + .06 * var(--poster-exit)));
   opacity: calc(1 - var(--poster-exit));
 }
 
-.intro-poster { width: min(100%, 70rem); text-align: center; }
+.intro-poster { grid-row: 2; width: min(100%, 70rem); text-align: center; }
 
 .intro-brand {
-  position: absolute;
-  inset: max(16px, env(safe-area-inset-top)) auto auto max(20px, env(safe-area-inset-left));
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 40px;
-  font: 800 1.3rem/1 var(--display);
+  align-self: start;
+  width: auto;
+  height: clamp(56px, min(37vw, 21svh), 176px);
+  margin-bottom: 12px;
 }
 
 .intro-poster h1 {
@@ -71,7 +65,26 @@
   text-shadow: 2px 3px #151026;
 }
 
-.intro-poster h1 span {
+.intro-wrapped-wordmark {
+  position: relative;
+  display: inline-block;
+  width: 5em;
+  aspect-ratio: 1882 / 369;
+  vertical-align: -.1em;
+  overflow: hidden;
+}
+
+/* Straighten the source lettering inside the rectangular crop. */
+.intro-wrapped-wordmark img {
+  position: absolute;
+  width: 138%;
+  height: auto;
+  inset: -39.8% auto auto -27.3%;
+  transform: skewX(15deg);
+  transform-origin: top left;
+}
+
+.intro-lineup {
   display: block;
   margin-top: .09em;
   font-size: clamp(2.35rem, 11.9vw, 9.35rem);
@@ -170,24 +183,26 @@
 @media (max-width: 540px) {
   .festival-intro {
     padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right));
-    background-image:
-      radial-gradient(ellipse 65% 20% at 50% 100%, #141320ee 19%, transparent 100%),
-      radial-gradient(ellipse 96% 24% at 50% 36%, #171a15b8 23%, transparent 86%),
-      url('/festival-poster.webp');
-    background-position: center, center, 9% bottom;
-    background-size: auto, auto, auto max(56%, 390px);
   }
   .intro-poster h1 { max-width: 22rem; margin-inline: auto; }
   .intro-poster p { max-width: 30ch; }
 }
 
+@media (max-width: 599px) {
+  .festival-intro { background-image: url('/festival-contours-mobile.webp'); }
+}
+
 @media (max-height: 530px) and (orientation: landscape) {
-  .festival-intro { padding-block: 35px 66px; }
+  .festival-intro { padding-block: max(12px, env(safe-area-inset-top)) 66px; }
   .intro-poster h1 { font-size: clamp(1.25rem, 7vh, 2.4rem); }
-  .intro-poster h1 span { font-size: clamp(3rem, 19vh, 5.8rem); }
+  .intro-lineup { font-size: clamp(3rem, 19vh, 5.8rem); }
   .intro-poster p { margin-top: 12px; }
   .intro-scroll-guide { bottom: max(4px, env(safe-area-inset-bottom)); }
 }
+
+.festival-drop[data-skip-animation] { --drop-distance: 8px; }
+.festival-drop[data-skip-animation] :is(.festival-intro, .festival-drop-map) { transform: none; }
+.festival-drop[data-skip-animation] .festival-drop-sky { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .festival-drop { --drop-distance: 8px; }

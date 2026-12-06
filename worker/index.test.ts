@@ -270,6 +270,94 @@ test('only the card owner can move a misread card to the right stage', async () 
   }
 });
 
+test('deleting browser data removes owned cards and reports and prevents pending writes from restoring them', { timeout: 5000 }, async () => {
+  const { client, db } = await testDatabase();
+  try {
+    const origin = 'https://fanpit.example';
+    const send = (path: string, init?: RequestInit) => handleApiRequest(new Request(origin + path, init), db);
+    const post = (path: string, body: unknown, cookie?: string) => send(path, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+    const publish = async (name: string, artistName: string, cookie?: string) => {
+      const response = await post('/api/entries', { name, artistName, year: 2026, percentile: 2, rank: null }, cookie);
+      assert.equal(response.status, 200);
+      const sessionCookie = cookie ?? response.headers.get('set-cookie')?.split(';', 1)[0];
+      const { entry } = await response.json<Result>();
+      assert.ok(sessionCookie && entry);
+      return { entry, cookie: sessionCookie };
+    };
+
+    const fan = await publish('First Fan', 'Shared Artist');
+    const hidden = await publish('First Fan', 'Another Artist', fan.cookie);
+    const other = await publish('Second Fan', 'Shared Artist');
+    const reportOn = (entry: { id: string }, reason: string, cookie?: string) =>
+      post(`/api/entries/${entry.id}/report`, { reason }, cookie);
+    assert.equal((await reportOn(other.entry, 'First fan report', fan.cookie)).status, 200);
+    assert.equal((await reportOn(hidden.entry, 'Report on hidden card', other.cookie)).status, 200);
+    assert.equal((await reportOn(other.entry, 'Unrelated report')).status, 200);
+    await client.execute({ sql: 'UPDATE entries SET hidden_at = ? WHERE id = ?', args: ['hidden', hidden.entry.id] });
+
+    const remove = (cookie?: string, from = origin) => send('/api/me', {
+      method: 'DELETE', headers: { origin: from, ...(cookie ? { cookie } : {}) },
+    });
+    assert.equal((await remove(fan.cookie, 'https://elsewhere.example')).status, 403);
+    const before = await send('/api/me', { headers: { cookie: fan.cookie } });
+    assert.deepEqual((await before.json<Result>()).entries?.map(entry => entry.id), [fan.entry.id]);
+
+    const pausePost = (path: string, body: unknown) => {
+      let bodyRead!: () => void;
+      let stream!: ReadableStreamDefaultController<Uint8Array>;
+      const reading = new Promise<void>(resolve => { bodyRead = resolve; });
+      const request = {
+        method: 'POST', duplex: 'half', headers: { origin, 'content-type': 'application/json', cookie: fan.cookie },
+        body: new ReadableStream<Uint8Array>({ pull(controller) { stream = controller; bodyRead(); } }, { highWaterMark: 0 }),
+      } satisfies RequestInit & { duplex: 'half' };
+      return {
+        reading,
+        response: send(path, request),
+        resume() {
+          stream.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+          stream.close();
+        },
+      };
+    };
+    const pendingCard = pausePost('/api/entries', { name: 'First Fan', artistName: 'Shared Artist', year: 2026, percentile: 1, rank: null });
+    const pendingReport = pausePost(`/api/entries/${other.entry.id}/report`, { reason: 'Report from pending request' });
+    await Promise.all([pendingCard.reading, pendingReport.reading]);
+
+    // The application removes dependent reports even if the connection does not enforce foreign keys.
+    await client.execute('PRAGMA foreign_keys = OFF');
+    const response = await remove(fan.cookie);
+    pendingCard.resume();
+    pendingReport.resume();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(response.headers.get('set-cookie'), 'roll_call_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure');
+    for (const pending of await Promise.all([pendingCard.response, pendingReport.response])) {
+      assert.equal(pending.status, 409);
+      assert.match((await pending.json<{ error: string }>()).error, /data was deleted/u);
+      assert.equal(pending.headers.get('set-cookie'), null);
+    }
+    const after = await send('/api/me', { headers: { cookie: fan.cookie } });
+    assert.deepEqual(await after.json(), { name: null, entries: [] });
+    assert.equal((await remove(fan.cookie)).status, 200);
+    assert.equal((await remove()).status, 200);
+
+    const entries = await client.execute('SELECT id FROM entries');
+    assert.deepEqual(entries.rows.map(row => row.id), [other.entry.id]);
+    const reports = await client.execute('SELECT reason FROM reports');
+    assert.deepEqual(reports.rows.map(row => row.reason), ['Unrelated report']);
+    const artists = await client.execute('SELECT name FROM artists ORDER BY name');
+    assert.deepEqual(artists.rows.map(row => row.name), ['Another Artist', 'Shared Artist']);
+    const fresh = await publish('Fresh Fan', 'Shared Artist');
+    assert.notEqual(fresh.cookie, fan.cookie);
+  } finally {
+    client.close();
+  }
+});
+
 test('rate limits concurrent writes without retaining a raw address', async (context) => {
   const now = 1_800_500_005_001;
   context.mock.method(Date, 'now', () => now);

@@ -1,0 +1,57 @@
+.intro-utilities {
+  position: absolute;
+  z-index: 1;
+  inset: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) auto auto;
+  display: flex;
+  gap: 8px;
+}
+
+.intro-utilities button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 13px;
+  border: 1px solid #9477bd;
+  border-radius: 999px;
+  background: #211530;
+  color: #f3eadc;
+  font-weight: 700;
+}
+.intro-utilities button:hover { border-color: #e0caff; background: #37244e; }
+
+@media (max-width: 650px) {
+  .intro-utilities { right: max(8px, env(safe-area-inset-right)); gap: 4px; }
+  .intro-utilities button { width: 44px; padding: 0; }
+  .intro-utilities span { display: none; }
+}
+
+body:has(.landing-dialog[open]) { overflow: hidden; }
+
+.confirm-dialog.landing-dialog {
+  width: min(460px, calc(100vw - 28px));
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+  border-color: #695581;
+  background: #21182f;
+}
+.landing-dialog .button { text-decoration: none; }
+.landing-dialog .landing-dialog-section { margin-top: 16px; }
+.landing-dialog-section + .landing-dialog-section { padding-top: 14px; border-top: 1px solid #50415e; }
+.landing-dialog-section h3 { margin: 0; font: 800 1.26rem/1.15 var(--display); }
+.landing-dialog-section p { margin: 8px 0 12px; }
+.landing-dialog-section dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 12px 0 0;
+  font-size: .95rem;
+}
+.landing-dialog-section dt { color: var(--muted); }
+.landing-dialog-section dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
+.landing-motion-preference { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.landing-motion-preference input { width: 18px; height: 18px; margin: 0; accent-color: var(--acid); }
+.button.landing-delete { border-color: #996c79; color: #ffb9b1; }
+.landing-delete-confirm { padding-top: 8px; }
+.button.landing-delete-confirm-button { background: #f5a39c; color: #311a25; }
+.landing-delete-confirm-button:enabled:hover { background: #ffc4be; }

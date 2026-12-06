@@ -68,8 +68,9 @@ export default function StageMusic({ artist, takeMusicIntent }: {
       <h2>Listen on stage</h2>
       {path
         ? <SpotifyPlayer key={path} path={path} artist={artist} takeMusicIntent={takeMusicIntent} />
-        : <a href={`${spotifyOrigin}/search/${encodeURIComponent(artist.name)}`} target="_blank" rel="noreferrer">
-            Find <span className="artist-name">{artist.name}</span> on Spotify
+        : <a href={`${spotifyOrigin}/search/${encodeURIComponent(artist.name)}`} target="_blank" rel="noreferrer"
+            aria-label={`Find this artist on Spotify: ${artist.name}`}>
+            Find this artist on Spotify
           </a>}
     </section>
   )

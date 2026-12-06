@@ -128,17 +128,18 @@ export default function Venue({ stages, initialPan, justOpened, onEnter }: Venue
             const artist = stages[index]
             const venue = STAGE_NAMES[index]
             const style = {
-              left: `${100 * x / MAP_WIDTH}%`,
-              top: `${100 * y / MAP_HEIGHT}%`,
+              '--map-sign-left': `${100 * x / MAP_WIDTH}%`,
+              '--map-sign-top': `${100 * y / MAP_HEIGHT}%`,
               '--stage-color': STAGE_COLORS[index],
             } as React.CSSProperties
-            if (!artist) return <div className="map-sign map-sign-empty" key={venue} style={style}>
+            if (!artist) return <div className="map-sign map-sign-empty" key={venue} data-venue={venue} style={style}>
               <span className="map-sign-venue">{venue}</span>
             </div>
             return (
               <Link
                 className="map-sign"
                 key={venue}
+                data-venue={venue}
                 data-stage-reveal={justOpened === artist.id || undefined}
                 id={`map-stage-${artist.id}`}
                 to={`/stage/${encodeURIComponent(artist.id)}/2026`}

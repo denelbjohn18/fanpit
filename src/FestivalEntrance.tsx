@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useRef } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { ArrowDown } from '@phosphor-icons/react'
 import { Link, useLocation } from 'react-router-dom'
+import { LandingActions } from './LandingUtilities'
+import type { LandingPanel } from './LandingUtilities'
 import './festival-entrance.css'
 
 const reducedMotion = '(prefers-reduced-motion: reduce)'
@@ -36,7 +38,11 @@ function easeBetween(value: number, start: number, end: number) {
   return progress * progress * (3 - 2 * progress)
 }
 
-export default function FestivalEntrance({ children }: { children: ReactNode }) {
+export default function FestivalEntrance({ children, skipAnimation, onOpenPanel }: {
+  children: ReactNode
+  skipAnimation: boolean
+  onOpenPanel: (panel: LandingPanel) => void
+}) {
   const intro = useRef<HTMLElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const camera = useRef<HTMLDivElement>(null)
@@ -65,7 +71,7 @@ export default function FestivalEntrance({ children }: { children: ReactNode }) 
       const distance = bounds.height - viewport.offsetHeight
       const arrived = bounds.top < 2 - distance
       const progress = arrived ? 1 : Math.max(0, -bounds.top / distance)
-      const rendered = motion.matches ? Number(arrived) : progress
+      const rendered = skipAnimation || motion.matches ? Number(arrived) : progress
       if (rendered !== lastProgress) {
         const posterExit = easeBetween(rendered, 0.015, 0.27)
         const drop = easeBetween(rendered, 0.12, 1)
@@ -112,10 +118,10 @@ export default function FestivalEntrance({ children }: { children: ReactNode }) 
       window.cancelAnimationFrame(frame)
       paint.current = null
     }
-  }, [])
+  }, [skipAnimation])
 
   function goToGrounds(action: 'guide' | 'skip' | null) {
-    const smooth = action === 'guide' && !window.matchMedia(reducedMotion).matches
+    const smooth = action === 'guide' && !skipAnimation && !window.matchMedia(reducedMotion).matches
     focusOnArrival.current = action !== null
     landing.current?.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'instant' })
     paint.current?.()
@@ -146,7 +152,7 @@ export default function FestivalEntrance({ children }: { children: ReactNode }) 
   return (
     <>
       <Link className="skip-link" to="#grounds" replace={false} onClick={event => requestLanding(event, 'skip')}>Skip to festival map</Link>
-      <div className="festival-drop" ref={track}>
+      <div className="festival-drop" data-skip-animation={skipAnimation ? '' : undefined} ref={track}>
         <div id="grounds" ref={landing} className="festival-drop-landing" aria-hidden="true" />
         <div ref={camera} className="festival-drop-camera">
           <div className="festival-drop-map" ref={grounds} tabIndex={-1} role="region" aria-label="Festival grounds">{children}</div>
@@ -157,15 +163,18 @@ export default function FestivalEntrance({ children }: { children: ReactNode }) 
             <CloudBank layer="near" />
           </div>
           <section id="festival-intro" ref={intro} tabIndex={-1} className="festival-intro" aria-labelledby="festival-intro-heading">
-            <div className="intro-brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /></span> fanPit</div>
+            <LandingActions onOpen={onOpenPanel} />
+            <img className="intro-brand" src="/fanpit-entrance-logo.webp" alt="fanPit" width={457} height={480} />
             <div className="intro-poster">
               <h1 id="festival-intro-heading">
-                Your Wrapped top artists just became a <span>festival lineup</span>
+                Your <span className="intro-wrapped-wordmark">
+                  <img src="/wrapped-2026-artwork.webp" alt="2026 Wrapped" width={1050} height={320} />
+                </span> top artists just became a <span className="intro-lineup">festival lineup</span>
               </h1>
               <p>Drop a card, unlock a stage, get in the mosh</p>
             </div>
             <Link className="intro-scroll-guide" to="#grounds" replace={false} onClick={event => requestLanding(event, 'guide')}>
-              Scroll to the Wrapped festival map
+              Scroll to the 2026 Wrapped festival map
               <ArrowDown size={22} weight="bold" aria-hidden="true" />
             </Link>
           </section>

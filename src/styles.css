@@ -33,6 +33,7 @@
   --top-edge: max(var(--gutter), env(safe-area-inset-top));
   --bottom-edge: max(var(--gutter), env(safe-area-inset-bottom));
   --join-height: 72px;
+  --add-stage-width: 320px;
   --dock-clearance: calc(var(--join-height) + var(--bottom-edge) + 10px);
   color: var(--paper);
   background: var(--ink);
@@ -80,16 +81,22 @@ a { color: inherit; }
 .venue {
   display: grid; position: relative; isolation: isolate; aspect-ratio: 900 / 610;
   width: min(106cqw, calc(104cqh * 900 / 610));
+  container-type: inline-size;
 }
 .venue-frame:focus-visible { outline-offset: -3px; }
-.map-pan-hint { display: none; }
+.map-pan-hint {
+  display: flex; align-items: center; gap: 5px;
+  position: absolute; right: var(--right-edge); top: var(--top-edge); z-index: 4;
+  min-height: 44px; color: #303624; font-weight: 650; font-size: .78rem; pointer-events: none;
+}
 .venue canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;
 }
 .map-sign {
   --stage-color: var(--acid);
   position: absolute; z-index: 1; transform: translate(-50%, -50%);
-  width: max-content; max-width: clamp(112px, 24%, 210px); padding: 5px 13px 6px;
+  left: var(--map-sign-left); top: var(--map-sign-top);
+  width: max-content; max-width: clamp(112px, 19.5%, 210px); padding: 5px clamp(10px, 1.8cqw, 13px) 6px;
   border: 1.5px solid #827c70; border-radius: 999px;
   background: #201e20; color: var(--paper); box-shadow: 0 2px 0 #201e2060;
   display: grid; align-content: center; gap: 3px; text-align: center; text-decoration: none;
@@ -100,7 +107,7 @@ a { color: inherit; }
 .map-sign:focus-visible { outline-color: var(--stage-color); }
 .map-sign-empty { pointer-events: none; }
 .map-sign-venue {
-  font: 900 1.05rem/1 var(--display); letter-spacing: .025em;
+  font: 900 clamp(.9rem, 2.05cqw, 1.05rem)/1 var(--display); letter-spacing: .025em;
   text-transform: uppercase; white-space: nowrap;
 }
 .map-sign-name {
@@ -147,13 +154,6 @@ a { color: inherit; }
 }
 .panel-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .panel-nav { flex: none; padding: 0 15px; border-bottom: 1px solid var(--edge); }
-.brand-mark {
-  display: flex; align-items: end; gap: 2px; width: 26px; height: 25px; padding: 5px;
-  background: var(--paper); transform: skew(-7deg); color: var(--ink);
-}
-.brand-mark i { background: currentColor; width: 4px; flex: none; height: 5px; }
-.brand-mark i:nth-child(2) { height: 10px; }
-.brand-mark i:nth-child(3) { height: 15px; }
 .main-nav { display: flex; gap: 18px; margin-top: 4px; }
 .main-nav a {
   position: relative; min-height: 44px; display: flex; align-items: center;
@@ -232,7 +232,7 @@ a { color: inherit; }
 .find-stage-button:active { transform: translateY(2px); }
 .find-stage-button:focus-visible { outline: 3px solid #142a1c; outline-offset: 5px; }
 .page-grounds .find-stage-button {
-  width: min(100%, 320px); min-height: var(--join-height); gap: 13px;
+  width: min(100%, var(--add-stage-width)); min-height: var(--join-height); gap: 13px;
   border-color: #252918; border-radius: 999px;
   background: var(--main-entry-lime); color: #222520;
   box-shadow: 0 4px 0 #252918, 0 7px 16px #20240f38;
@@ -276,10 +276,20 @@ a { color: inherit; }
 
 .toast {
   position: fixed; z-index: 9; right: var(--right-edge); bottom: var(--dock-clearance);
-  max-width: min(380px, calc(100vw - 2 * var(--gutter))); pointer-events: none;
+  max-width: min(380px, calc(100% - var(--left-edge) - var(--right-edge))); pointer-events: none;
+  overflow-wrap: anywhere;
   color: var(--paper); background: var(--panel); font-weight: 700; visibility: hidden;
 }
 .toast.is-visible { visibility: visible; padding: .75rem 1rem; border: 1px solid var(--edge); border-radius: 7px; box-shadow: 0 4px 14px #10120f80; }
+.festival-shell:has(.page-grounds) ~ .toast { bottom: var(--bottom-edge); }
+@media (width > 760px) {
+  .festival-shell:has(.page-grounds .moshpit-dock) ~ .toast {
+    max-width: min(380px, calc((100% - var(--add-stage-width)) / 2 - var(--right-edge) - 10px));
+  }
+}
+@media (max-width: 760px) {
+  .festival-shell:has(.page-grounds .moshpit-dock) ~ .toast { bottom: var(--dock-clearance); }
+}
 
 [data-dive="approach"][data-camera] .venue {
   transform-origin: var(--camera-x) var(--camera-y);
@@ -359,15 +369,26 @@ a { color: inherit; }
     top: 50%;
     translate: 0 -50%;
   }
-  .map-pan-hint {
-    display: flex; align-items: center; gap: 5px;
-    position: absolute; right: var(--right-edge); top: var(--top-edge); z-index: 4;
-    min-height: 44px; color: #303624; font-weight: 650; font-size: .78rem; pointer-events: none;
+}
+@media (max-width: 600px) and (orientation: landscape) {
+  .page-grounds[data-panel-open="true"] .venue-frame {
+    display: block;
+    place-items: start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  .page-grounds[data-panel-open="true"] .venue {
+    width: max(360px, 100cqw);
+    top: 50%;
+    translate: 0 -50%;
   }
 }
-@container (max-width: 540px) {
-  .map-sign { padding-inline: 10px; }
-  .map-sign-venue { font-size: .9rem; }
+@container (max-width: 575px) {
+  .map-sign-name { -webkit-line-clamp: 1; }
+  /* Give Jam Radar room between the other stages when the map is compressed. */
+  .map-sign[data-venue="Jam Radar"] { left: 45%; top: 58.3%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
