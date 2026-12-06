@@ -23,7 +23,7 @@
   --wrapped-foil: linear-gradient(110deg, #a996e9 0%, #e8ddfb 28%, #edf3d7 58%, #c3f0d6 75%, #b5a5e7 100%);
   --edge: #47483e;
   --display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
-  --festival-display: 'Festival Display', Impact, var(--display);
+  --festival-display: Impact, 'Festival Display', var(--display);
   --body: 'Barlow', system-ui, sans-serif;
   --artist-font: 'Spotify Mix', var(--body);
   --gutter: 24px;

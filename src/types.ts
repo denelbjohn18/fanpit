@@ -28,3 +28,15 @@ export interface Stage {
   nextCursor: string | null
   highlighted: Entry[]
 }
+
+export interface PortraitCredit {
+  author: string
+  title: string
+  sourceUrl: string
+  license: string
+  licenseUrl: string
+}
+
+export interface ArtistPortrait extends PortraitCredit {
+  url: string
+}

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createClient } from '@libsql/client';
 import { handleApiRequest, stageMetadata } from './handler.ts';
+import type { PortraitRuntime } from './portraits.ts';
 import { tursoDatabase } from './turso.ts';
 
 interface Result {
@@ -25,9 +26,112 @@ async function testDatabase() {
   const client = createClient({ url: 'file::memory:' });
   const first = await readFile(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8');
   const second = await readFile(new URL('../migrations/0002_write_rate_limits.sql', import.meta.url), 'utf8');
-  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\nCOMMIT;`);
+  const third = await readFile(new URL('../migrations/0003_artist_portraits.sql', import.meta.url), 'utf8');
+  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\nCOMMIT;`);
   return { client, db: tursoDatabase(client) };
 }
+
+test('concurrent visits and stage aliases share one background cutout', { timeout: 5000 }, async () => {
+  const { client, db } = await testDatabase();
+  const jobs: Promise<void>[] = [];
+  let finish: () => void = () => {};
+  let rendering: () => void = () => {};
+  const waitToFinish = new Promise<void>(resolve => { finish = resolve; });
+  const started = new Promise<void>(resolve => { rendering = resolve; });
+  let resolutions = 0;
+  let renders = 0;
+  const webp = 'UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAMAEAnQEqAQABAAFAJiWkAANwAP79NmgA';
+  const credit = {
+    author: 'Photographer', title: 'Artist', license: 'CC BY 2.0',
+    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Artist.jpg', licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
+  };
+  const runtime: PortraitRuntime = {
+    waitUntil: job => { jobs.push(job); },
+    resolve: async () => { resolutions++; return 'Q23215'; },
+    render: async () => {
+      renders++;
+      rendering();
+      await waitToFinish;
+      return { webp, credit };
+    },
+  };
+  try {
+    const origin = 'https://fanpit.example';
+    const add = async (artistName: string) => {
+      const response = await handleApiRequest(new Request(origin + '/api/entries', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ artistName, name: 'Mira', year: 2026, percentile: 0.5, rank: 10 }),
+      }), db);
+      const { entry } = await response.json<Result>();
+      assert.ok(entry);
+      return entry.artistId;
+    };
+    const [first, alias] = await Promise.all([add('Adele'), add('Adele Laurie Blue Adkins')]);
+    assert.notEqual(first, alias);
+    const get = (path: string) => handleApiRequest(new Request(origin + path), db, undefined, null, runtime);
+    const portrait = async (id: string) => (await get(`/api/stage/${id}/portrait`)).json();
+    const initial = await Promise.all([portrait(first), portrait(first), portrait(alias)]);
+    assert.deepEqual(initial, Array(3).fill({ status: 'pending' }));
+    await started;
+    assert.equal((await get(`/api/stage/${first}/2026`)).status, 200);
+    assert.deepEqual(await portrait(first), { status: 'pending' });
+    finish();
+    await Promise.all(jobs);
+    const data = { status: 'ready', portrait: { ...credit, url: '/api/portraits/Q23215/v1.webp' } };
+    assert.deepEqual(await portrait(first), data);
+    assert.deepEqual(await portrait(alias), data);
+    assert.equal(resolutions, 2);
+    assert.equal(renders, 1);
+    const image = await get(data.portrait.url);
+    assert.equal(image.headers.get('content-type'), 'image/webp');
+    assert.match(image.headers.get('cache-control') ?? '', /immutable/);
+    assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'), webp);
+  } finally {
+    finish();
+    await Promise.all(jobs);
+    client.close();
+  }
+});
+
+test('a missing source and a failed cutout are not retried on every visit', async () => {
+  const { client, db } = await testDatabase();
+  try {
+    const origin = 'https://fanpit.example';
+    const add = async (artistName: string) => {
+      const response = await handleApiRequest(new Request(origin + '/api/entries', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ artistName, name: 'Mira', year: 2026, percentile: 0.5, rank: 10 }),
+      }), db);
+      const { entry } = await response.json<Result>();
+      assert.ok(entry);
+      return entry.artistId;
+    };
+    const missingId = await add('Ambiguous Artist');
+    const failureId = await add('Failed Artist');
+    const jobs: Promise<void>[] = [];
+    let calls = 0;
+    const runtime: PortraitRuntime = {
+      waitUntil: job => { jobs.push(job); },
+      resolve: async ({ name }) => {
+        calls++;
+        return name === 'Failed Artist' ? 'Q12345' : null;
+      },
+      render: async () => { calls++; throw new Error('Temporarily offline'); },
+    };
+    const status = async (id: string) => (await handleApiRequest(
+      new Request(origin + '/api/stage/' + id + '/portrait'), db, undefined, null, runtime,
+    )).json();
+    for (const id of [missingId, failureId]) {
+      assert.deepEqual(await status(id), { status: 'pending' });
+      await Promise.all(jobs);
+      assert.deepEqual(await status(id), { status: 'unavailable' });
+      assert.deepEqual(await status(id), { status: 'unavailable' });
+    }
+    assert.equal(calls, 3);
+  } finally {
+    client.close();
+  }
+});
 
 test('an anonymous browser can correct a claim at its five-stage limit', async () => {
   const { client, db } = await testDatabase();

@@ -1,8 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm ci --include=dev",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/fanpit.ts": {
+      "maxDuration": 60,
+      "excludeFiles": "node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32}/**"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path((?!fanpit$).+)",

@@ -1,7 +1,9 @@
 import { createClient } from '@libsql/client/web';
+import { waitUntil } from '@vercel/functions';
 import { handleApiRequest, stageMetadata } from '../worker/handler.ts';
 import type { SqlDatabase } from '../worker/database.ts';
 import { tursoDatabase } from '../worker/turso.ts';
+import { resolvePortraitSubject, renderPortrait } from '../portraits/catalog.mjs';
 
 function database() {
   const { TURSO_DATABASE_URL, TURSO_AUTH_TOKEN } = process.env;
@@ -55,6 +57,7 @@ export default {
       });
     }
     const forwardedRequest = destination ? new Request(url, request) : request;
-    return handleApiRequest(forwardedRequest, db, undefined, request.headers.get('x-vercel-forwarded-for'));
+    return handleApiRequest(forwardedRequest, db, undefined, request.headers.get('x-vercel-forwarded-for'),
+      { waitUntil, resolve: resolvePortraitSubject, render: renderPortrait });
   },
 };

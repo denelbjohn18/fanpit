@@ -9,7 +9,7 @@ import type { Entry } from "./types";
 import "./arena.css";
 
 type ArenaProps = {
-  artist: { name: string };
+  artist: { id: string; name: string };
   entries: Entry[];
   highlighted: Entry[];
   ownId?: string;
@@ -34,6 +34,7 @@ type PositionedFan = { entry: Entry; x: number; y: number };
 const locale = typeof navigator === "undefined" ? "en" : navigator.language;
 const rankFormat = new Intl.NumberFormat(locale);
 const percentFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
+const markerSize = 56;
 
 function fanStats(fan: Entry) {
   return [
@@ -51,7 +52,8 @@ function angleFor(id: string) {
 function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView): PositionedFan[] {
   const positions: PositionedFan[] = [];
   const unitsPerPixel = ARENA_WIDTH / view.artWidth;
-  const gap = 54 * unitsPerPixel;
+  const markerRadius = markerSize * unitsPerPixel / 2;
+  const gap = (markerSize + 12) * unitsPerPixel;
   const halfWidth = view.width * unitsPerPixel / 2;
   const halfHeight = view.height * unitsPerPixel / 2;
   for (const entry of entries) {
@@ -64,7 +66,7 @@ function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView
       const x = ARENA_X + dx;
       const y = ARENA_Y + dy;
       if (Math.abs(dx) + gap / 2 > halfWidth || Math.abs(dy) + gap > halfHeight) continue;
-      if (Math.abs(dx) < 160 && y > 215 && y < 455) continue;
+      if (Math.abs(dx) < 130 + markerRadius && y > 243 - markerRadius && y < 420 + markerRadius) continue;
       if (Math.abs(dx) < 144 * unitsPerPixel && y > 396 && y < 412 + 2 * gap) continue;
       if (positions.some(fan => (x - fan.x) ** 2 + (y - fan.y) ** 2 < gap ** 2)) continue;
       positions.push({ entry, x, y });
@@ -83,7 +85,7 @@ export default function Arena({
   const art = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<ArtView>();
   const [selectedId, setSelectedId] = useState<string | null>(spotlightId ?? pins[0] ?? null);
-  const portrait = useArtistPortrait(artist.name);
+  const portrait = useArtistPortrait(artist.id);
 
   const fans = new Map([...highlighted, ...entries].map(entry => [entry.id, entry]));
   const ranked = [...fans.values()].sort(rankCrowdFans);
@@ -136,7 +138,8 @@ export default function Arena({
   }
 
   return (
-    <section className="arena-page" style={{ "--arena-color": color } as CSSProperties} aria-label={`${artist.name} stage`}>
+    <section className="arena-page" style={{ "--arena-color": color, "--arena-marker-size": `${markerSize}px` } as CSSProperties}
+      aria-label={`${artist.name} stage`}>
       <div className="arena-scene" ref={scene}>
         <canvas className="arena-field" ref={canvas} aria-hidden="true" />
         <div className="arena-art" ref={art}>

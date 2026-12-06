@@ -1,5 +1,6 @@
 import { shareOrigin } from '../src/site-origin.ts';
 import type { SqlDatabase } from './database.ts';
+import { portraitImage, stagePortraitStatus, type PortraitRuntime } from './portraits.ts';
 
 const YEAR = 2026;
 const PAGE_SIZE = 24;
@@ -444,6 +445,7 @@ export async function handleApiRequest(
   db: SqlDatabase,
   path?: string,
   remoteAddress?: string | null,
+  portraits?: PortraitRuntime,
 ): Promise<Response> {
   const url = new URL(request.url);
   const pathname = path ?? url.pathname;
@@ -451,6 +453,23 @@ export async function handleApiRequest(
   try {
     if (method === 'GET' && pathname === '/api/artists') return await getArtists(url, db);
     if (method === 'GET' && pathname === '/api/me') return await getMe(request, db);
+    if (method === 'GET') {
+      const asset = /^\/api\/portraits\/(Q\d+)\/v1\.webp$/.exec(pathname);
+      if (asset) {
+        const response = await portraitImage(db, asset[1]);
+        if (response) return response;
+        throw new RequestError(404, 'Portrait not found.');
+      }
+      const portrait = /^\/api\/stage\/([a-z0-9-]+)\/portrait$/.exec(pathname);
+      if (portrait && ARTIST_ID.test(portrait[1])) {
+        const artist = await db.prepare(`SELECT a.id, a.name, a.spotify_id AS spotifyId FROM artists a
+          WHERE a.id = ? AND EXISTS (
+            SELECT 1 FROM entries e WHERE e.artist_id = a.id AND e.year = ? AND e.hidden_at IS NULL
+          )`).bind(portrait[1], YEAR).first<Pick<ArtistSummary, 'id' | 'name' | 'spotifyId'>>();
+        if (!artist) return json({ status: 'unavailable' });
+        return json(await stagePortraitStatus(db, artist, portraits));
+      }
+    }
     if (method === 'POST' && pathname === '/api/entries') {
       requireSameOrigin(request, url);
       await allowWrite(request, url, db, remoteAddress);

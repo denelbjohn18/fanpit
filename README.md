@@ -7,7 +7,7 @@ A public festival map and 360° crowd built from fan-submitted Spotify Wrapped 2
 Use Node.js 22.13 or newer.
 
 ```sh
-npm ci
+ONNXRUNTIME_NODE_INSTALL=skip npm ci
 npm run dev
 ```
 
@@ -24,6 +24,14 @@ npm run build
 The compact [Spotify Embed](https://developer.spotify.com/documentation/embeds) uses public tracks and artist links without developer credentials. A stage uses its selected track or its stored Spotify artist link. Other stages offer a Spotify search link.
 
 Entering from a stage on the map or lineup asks the Embed to start when ready. Visitors can use Spotify's Play button when the browser blocks autoplay or when they open a direct link. Spotify determines whether the player can stream the full track or a preview. Playback stops when visitors leave the stage.
+
+## Performer portraits
+
+To run background portrait processing alongside local Wrangler, start `npm run portraits` in one terminal and run `npm run dev -- --var PORTRAIT_PROCESSOR_URL:http://127.0.0.1:8798` in a second. The first job downloads and verifies its pinned model files. Set `PORTRAIT_MODEL_DIR` on the processor to override their default temporary cache location.
+
+The crowd opens with an illustrated singer. The first stage visit looks up a Wikidata identity and checks the license on the associated Wikimedia Commons photo. A verified artist shares one cached head image across stage aliases. The stage credits the resulting crop. Failed generation waits at least an hour before a new visit can retry. Missing, unusable or ambiguous results wait seven days.
+
+The Node processor uses the MIT-licensed [YuNet detector](https://github.com/opencv/opencv_zoo/tree/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet) and an Apache-2.0 ONNX conversion of [Google's MediaPipe selfie segmenter](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/tree/6db8421a7150ac20558f2c24675078eb3a1a04d0). The Vercel API runs the same processor in the background. Apply the portrait migration before deploying.
 
 ## Deploy to Vercel
 

@@ -1,7 +1,6 @@
 @font-face {
   font-family: 'Festival Display';
-  src: local('Burbank Big Condensed Black'), local('BurbankBigCondensed-Black'),
-    url('/fonts/passion-one-black-latin.woff2') format('woff2');
+  src: url('/fonts/anton-latin.woff2') format('woff2');
   font-style: normal;
   font-weight: 900;
   font-display: swap;
@@ -102,7 +101,7 @@
   min-height: 54px;
   padding-inline: 8px;
   color: #f6f0fc;
-  font: 700 .9rem/1.2 var(--body);
+  font: 700 .9rem/1.2 system-ui, var(--body);
   text-decoration: none;
   text-shadow: 1px 2px #141711;
 }
