@@ -1,6 +1,26 @@
 # fanPit
 
-A public festival map and 360° crowd built from fan-submitted Spotify Wrapped 2026 artist cards. Visit [fanPit](https://fanpit-festival.vercel.app/) to explore the grounds without submitting a card. Join an artist stage with a display name and an artist card, then share the link to compare with friends.
+fanPit is a fan-made music festival built from 2026 Spotify Wrapped artist cards. Your top artists get stages on a festival map, and your Wrapped stats give you a spot in each artist’s crowd.
+
+[Explore fanPit](https://fanpit-festival.vercel.app/)
+
+![The fanPit festival entrance with the 2026 Wrapped headline and grainy contour artwork](docs/screenshots/entrance.webp)
+
+## Build your lineup
+
+In **My Festival**, choose **Add a stage** and upload a screenshot of a Top Artist Trading Card. Check the artist and stats, then publish with a display name to open that artist’s stage. Your map holds up to five artists. You can browse the public lineup in **All stages** without uploading a card.
+
+![The festival map with five artist stages and the My Festival lineup open](docs/screenshots/map.webp)
+
+## Find your spot
+
+Open an artist’s stage to see their illustrated crowd. A Top 0.1% fan stands closer to the stage than a Top 5% fan. Select a fan in the crowd or open the rankings to see submitted stats, pin fans to compare, and share the stage with friends. Stages with a Spotify embed can also play music.
+
+![An artist’s stage with fan markers in the crowd and a rankings panel](docs/screenshots/crowd.webp)
+
+The lineup and crowd screenshots use example cards.
+
+Your screenshot stays on your device. The display name, artist, and stats you confirm appear publicly. Use the browser you published from to edit or remove cards in **My Festival**, or delete your fanPit data in **Settings**.
 
 ## Run locally
 
@@ -11,7 +31,7 @@ ONNXRUNTIME_NODE_INSTALL=skip npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:8787/>. The dev command builds the React app, generates the self-hosted OCR assets, applies the SQLite migrations to local D1, and starts Wrangler. Changes to the Worker reload automatically. Run `npm run build` again after changing frontend files.
+The dev command builds the React app, prepares browser OCR, and applies the local D1 migrations. Re-run `npm run build` after changing frontend files. [Open the local app](http://127.0.0.1:8787/)
 
 ```sh
 npm run check
@@ -19,23 +39,10 @@ npm test
 npm run build
 ```
 
-## Stage music
+<details>
+<summary>Deploy to Vercel</summary>
 
-The compact [Spotify Embed](https://developer.spotify.com/documentation/embeds) uses public tracks and artist links without developer credentials. A stage uses its selected track or its stored Spotify artist link. Other stages offer a Spotify search link.
-
-Entering from a stage on the map or lineup asks the Embed to start when ready. Visitors can use Spotify's Play button when the browser blocks autoplay or when they open a direct link. Spotify determines whether the player can stream the full track or a preview. Playback stops when visitors leave the stage.
-
-## Performer portraits
-
-To run background portrait processing alongside local Wrangler, start `npm run portraits` in one terminal and run `npm run dev -- --var PORTRAIT_PROCESSOR_URL:http://127.0.0.1:8798` in a second. The first job downloads and verifies its pinned model files. Set `PORTRAIT_MODEL_DIR` on the processor to override their default temporary cache location.
-
-The crowd opens with an illustrated singer. The first stage visit looks up a Wikidata identity and checks the license on the associated Wikimedia Commons photo. A verified artist shares one cached head image across stage aliases. The stage credits the resulting crop. Failed generation waits at least an hour before a new visit can retry. Missing, unusable or ambiguous results wait seven days.
-
-The Node processor uses the MIT-licensed [YuNet detector](https://github.com/opencv/opencv_zoo/tree/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet) and an Apache-2.0 ONNX conversion of [Google's MediaPipe selfie segmenter](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/tree/6db8421a7150ac20558f2c24675078eb3a1a04d0). The Vercel API runs the same processor in the background. Apply the portrait migration before deploying.
-
-## Deploy to Vercel
-
-The production API uses the same SQLite schema through Turso. Connect distinct Turso databases to the project's Preview and Production environments. The integration supplies `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the Vercel function.
+Connect separate Turso databases for Preview and Production. The Vercel API reads `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
 
 ```sh
 vercel link
@@ -45,8 +52,15 @@ vercel env run -e production -- node worker/migrate-turso.mjs
 vercel deploy --prod
 ```
 
-The migration command tracks applied migrations. Run it again before deploying a release with schema changes. `worker/moderation.sql` has queries to review reports and hide a specific public entry.
+Run the migration command before deploying schema changes. To review reports or hide a card, see [the moderation queries](worker/moderation.sql).
 
-## How cards work
+</details>
 
-OCR runs in the browser. Submitters review the artist, top-fan percentage, and global rank before publishing. Screenshots stay on the device. Public cards contain the chosen display name and confirmed stats. The browser session owns the card's edit and remove actions. The labels distinguish fan submissions from Spotify rankings. The crowd uses percentage for distance and exact rank for head-to-head comparisons where both cards show one.
+<details>
+<summary>Run the optional portrait processor</summary>
+
+Run `npm run portraits` in one terminal and `npm run dev -- --var PORTRAIT_PROCESSOR_URL:http://127.0.0.1:8798` in another. The first portrait job downloads and verifies its model files. Set `PORTRAIT_MODEL_DIR` to change the model cache location.
+
+Stages start with an illustrated performer. The processor uses verified artist identities and licensed Wikimedia Commons photos to generate credited portraits. [YuNet face detector](https://github.com/opencv/opencv_zoo/tree/47534e27c9851bb1128ccc0102f1145e27f23f98/models/face_detection_yunet) · [MediaPipe selfie segmenter](https://huggingface.co/senty-au/selfie_multiclass_256x256-ONNX/tree/6db8421a7150ac20558f2c24675078eb3a1a04d0)
+
+</details>
