@@ -13,6 +13,12 @@ const photoInfo = {
 // These outlines were checked on specific Commons revisions. The normal checks
 // still apply to every other image, including replacements for these files.
 const reviewedHeads = new Map([
+  ['Q3445057', {
+    filename: 'Future (rapper) 2014 (cropped).JPG',
+    sha1: 'f6bbc111bd742602299cc842ba0e2934fd84eaa1',
+    reference: [500, 666], bounds: [140, 82, 250, 232],
+    outline: 'M183 178 C178 158 186 142 205 123 C228 99 255 86 286 86 C317 86 334 97 350 115 C373 123 392 144 387 167 C386 175 382 183 376 185 C380 205 378 224 372 242 C361 272 341 290 309 295 C273 304 253 282 224 274 C199 269 188 284 170 301 L152 291 C148 277 136 268 140 253 C142 246 150 241 150 234 C140 226 148 212 160 210 C171 207 174 194 183 178 Z',
+  }],
   ['Q27671080', {
     filename: 'Playboi Carti (cropped).jpg',
     sha1: '18986c446f937722af38bc15b0a30a3491b620a8',
@@ -54,15 +60,32 @@ function claims(entity, property) {
 }
 
 const spotifyIdPattern = /^[A-Za-z0-9]{22}$/
+const groupTypes = new Set(['Q215380', 'Q5741069']) // Musical group and rock band.
+
+// The Spotify Wrapped acts that Wikidata's name search misses or can't distinguish.
+const reviewedIdentities = new Map([
+  ['ken carson', { subject: 'Q114050700', spotifyId: '3gBZUcNeVumkeeJ19CY2sX' }],
+  ['sombr', { subject: 'Q133444448', spotifyId: '4G9NDjRyZFDlJKMRL8hx3S' }],
+])
 
 export async function resolveStageMedia({ name, spotifyId, subject }) {
   if (subject && subjectId.test(subject)) {
     const { entities } = await lookup(wikidata, { action: 'wbgetentities', ids: subject, props: 'claims' })
-    return { subject, spotifyId: spotifyClaim(entities?.[subject], spotifyId) }
+    const performer = entities?.[subject]
+    return performer?.id === subject ? performerMedia(performer, spotifyId) : null
+  }
+  const key = nameKey(name)
+  const reviewed = reviewedIdentities.get(key)
+  if (reviewed && (!spotifyId || spotifyId === reviewed.spotifyId)) {
+    const { entities } = await lookup(wikidata, { action: 'wbgetentities', ids: reviewed.subject, props: 'claims' })
+    const performer = entities?.[reviewed.subject]
+    if (performer?.id === reviewed.subject && claims(performer, 'P1902').includes(reviewed.spotifyId)) {
+      return performerMedia(performer, reviewed.spotifyId)
+    }
   }
   const { search } = await lookup(wikidata, { action: 'wbsearchentities', search: name, language: 'en', limit: '20' })
   const exact = (search ?? []).filter(item => subjectId.test(item.id) &&
-    [item.label, item.match?.text, ...(item.aliases ?? [])].some(label => typeof label === 'string' && nameKey(label) === nameKey(name)))
+    [item.label, item.match?.text, ...(item.aliases ?? [])].some(label => typeof label === 'string' && nameKey(label) === key))
   if (exact.length === 0) return null
   const { entities } = await lookup(wikidata, {
     action: 'wbgetentities', ids: [...new Set(exact.map(item => item.id))].join('|'), props: 'claims',
@@ -73,7 +96,15 @@ export async function resolveStageMedia({ name, spotifyId, subject }) {
       : claims(entity, 'P1902').some(value => spotifyIdPattern.test(value)) || claims(entity, 'P434').length > 0))
   if (performers.length !== 1) return null
   const [performer] = performers
-  return { subject: performer.id, spotifyId: spotifyClaim(performer, spotifyId) }
+  return performerMedia(performer, spotifyId)
+}
+
+function performerMedia(performer, spotifyId) {
+  return {
+    subject: performer.id,
+    spotifyId: spotifyClaim(performer, spotifyId),
+    isBand: claims(performer, 'P31').some(value => groupTypes.has(value?.id)),
+  }
 }
 
 function spotifyClaim(entity, knownId) {

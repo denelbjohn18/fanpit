@@ -5,6 +5,7 @@ const maskSize = 256
 const stickerSize = 256
 const borderRadius = 14
 const maxPhotoPixels = 5_000_000
+const maxReviewedPhotoPixels = 7_000_000
 const borderOffsets = []
 for (let y = -borderRadius; y <= borderRadius; y++) {
   for (let x = -borderRadius; x <= borderRadius; x++) {
@@ -273,7 +274,7 @@ export async function isolateHead(bytes) {
 }
 
 export async function renderReviewedHead(bytes, { reference, bounds, outline }) {
-  const photo = sharp(bytes, { limitInputPixels: maxPhotoPixels, animated: false })
+  const photo = sharp(bytes, { limitInputPixels: maxReviewedPhotoPixels, animated: false })
   const { width, height } = (await photo.metadata()).autoOrient
   const [referenceWidth, referenceHeight] = reference
   const [x, y, w, h] = bounds

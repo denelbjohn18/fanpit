@@ -20,6 +20,10 @@
   background: rgb(15 15 10 / 72%);
 }
 
+.card-dialog--collection {
+  width: min(calc(100% - 2rem), 42rem);
+}
+
 .card-dialog__panel {
   padding: clamp(1rem, 4vw, 1.75rem);
 }
@@ -173,6 +177,33 @@
   color: #9d9889;
 }
 
+.card-dialog__artists {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.card-dialog__artist {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 0.8fr) minmax(0, 1.05fr);
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.55rem 0.7rem 0.7rem;
+  border: 1px solid var(--card-edge);
+  border-radius: 0.45rem;
+}
+
+.card-dialog__artist legend {
+  padding-inline: 0.3rem;
+  color: var(--muted, #bfb7a3);
+  font-size: 0.875rem;
+}
+
+.card-dialog__artist-link,
+.card-dialog__artist .card-dialog__error {
+  grid-column: 1 / -1;
+}
+
 .card-dialog__stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -275,6 +306,16 @@ button.card-dialog__ticket:enabled:hover {
     padding-bottom: max(1rem, env(safe-area-inset-bottom));
     padding-left: max(1rem, env(safe-area-inset-left));
     padding-right: max(1rem, env(safe-area-inset-right));
+  }
+}
+
+@media (max-width: 30rem) {
+  .card-dialog__artist {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .card-dialog__artist > label:first-of-type {
+    grid-column: 1 / -1;
   }
 }
 

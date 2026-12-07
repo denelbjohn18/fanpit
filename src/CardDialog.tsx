@@ -2,10 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, FormEvent } from 'react'
 import { ArrowUpRight, ImageSquare, X } from '@phosphor-icons/react'
 import type { Entry } from './types'
-import { readCardImage } from './ocr'
+import { parsePercentile, parseRank, readWrappedImage } from './ocr'
+import type { CardStats } from './ocr'
 import './card-dialog.css'
 
 type ReadCard = Pick<Entry, 'artistName' | 'percentile' | 'rank'>
+type CollectionCard = {
+  artistName: string
+  percentile: string
+  rank: string
+  artistUrl: string
+  saved?: Entry
+  error?: string
+}
 
 export type CardDialogProps = {
   name?: string | null
@@ -15,11 +24,12 @@ export type CardDialogProps = {
   sharedStageId?: string
   onClose: () => void
   onSaved: (entry: Entry) => void
+  onCollectionSaved: (entries: Entry[], complete: boolean) => void
 }
 
 const acceptedImageTypes = ['image/png', 'image/jpeg', 'image/webp']
 const inputError = 'Choose a PNG, JPEG, or WebP screenshot under 12 MB.'
-const unreadableError = 'We couldn’t read the card. Try a full, clear screenshot of your Wrapped artist card.'
+const unreadableError = 'We couldn’t read the image. Try a clear Wrapped artist card or My Top Artists image.'
 const ambiguousError = 'More than one stage has this artist name. Open the correct stage and upload your screenshot from there.'
 const ambiguousLinkError = 'More than one stage has this artist name. Paste the artist’s Spotify link to select the right stage.'
 
@@ -31,11 +41,46 @@ function cleanArtistName(name: string) {
   return name.normalize('NFC').trim().replace(/\s+/gu, ' ')
 }
 
-export default function CardDialog({ name, artist, entry, initialFile, sharedStageId, onClose, onSaved }: CardDialogProps) {
+function validArtistName(name: string) {
+  return /[\p{L}\p{N}]/u.test(name) && Array.from(name).length <= 100
+}
+
+function readableCard(result: CardStats): ReadCard {
+  const name = cleanArtistName(result.artistName ?? '')
+  return {
+    artistName: validArtistName(name) ? name : '',
+    rank: result.rank !== null && Number.isInteger(result.rank) && result.rank > 0 && result.rank <= 1_000_000_000 ? result.rank : null,
+    percentile: result.percentile !== null && result.percentile > 0 && result.percentile <= 100 ? result.percentile : null,
+  }
+}
+
+async function saveCard(
+  card: ReadCard & { name: string; artistId?: string; artistUrl?: string; sharedStageId?: string; preserveMissingStats?: boolean },
+  signal: AbortSignal,
+  entryId?: string,
+) {
+  const response = await fetch(entryId ? `/api/entries/${encodeURIComponent(entryId)}` : '/api/entries', {
+    method: entryId ? 'PATCH' : 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...card, year: 2026 }),
+    signal,
+  })
+  const result: { entry?: Entry; error?: string } = await response.json()
+  if (response.ok && result.entry) return { entry: result.entry }
+  const ambiguous = response.status === 409 && result.error?.startsWith('Choose the artist stage')
+  const matchError = entryId || card.artistId ? ambiguousError : ambiguousLinkError
+  return {
+    error: ambiguous ? matchError : result.error || 'Your card couldn’t be saved. Try again in a moment.',
+    blocked: response.status === 429 || response.status >= 500,
+  }
+}
+
+export default function CardDialog({ name, artist, entry, initialFile, sharedStageId, onClose, onSaved, onCollectionSaved }: CardDialogProps) {
   const [step, setStep] = useState<'upload' | 'reading' | 'review'>(entry ? 'review' : initialFile ? 'reading' : 'upload')
   const [enteredName, setEnteredName] = useState<string>()
   const fanName = enteredName ?? entry?.name ?? name ?? ''
   const [scan, setScan] = useState<ReadCard | null>(entry ?? null)
+  const [collection, setCollection] = useState<CollectionCard[] | null>(null)
   const [spotifyArtistUrl, setSpotifyArtistUrl] = useState('')
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(0)
@@ -69,6 +114,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     readAbort.current?.abort()
     setError('')
     setScan(null)
+    setCollection(null)
     setSpotifyArtistUrl('')
 
     if (!acceptedImageTypes.includes(file.type) || file.size === 0 || file.size > 12_000_000) {
@@ -83,32 +129,43 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     setStep('reading')
 
     try {
-      const result = await readCardImage(file, controller.signal, (value) => {
+      const result = await readWrappedImage(file, controller.signal, (value) => {
         if (!controller.signal.aborted) setProgress(value)
       })
       if (controller.signal.aborted) return
 
-      const artistName = cleanArtistName(result.artistName ?? '')
-      const rank = result.rank !== null && Number.isInteger(result.rank) &&
-        result.rank > 0 && result.rank <= 1_000_000_000 ? result.rank : null
-      const percentile = result.percentile !== null && result.percentile > 0 &&
-        result.percentile <= 100 ? result.percentile : null
+      if (result.kind === 'collection') {
+        if (entry) {
+          setScan(entry)
+          setError('Use Add a stage to import your My Top Artists image.')
+          setStep('review')
+          return
+        }
+        setCollection(result.cards.map(readableCard).map(card => ({
+          artistName: card.artistName,
+          rank: String(card.rank ?? ''),
+          percentile: String(card.percentile ?? ''),
+          artistUrl: '',
+        })))
+        setStep('review')
+        return
+      }
+      const card = readableCard(result.card)
 
-      if (rank === null && percentile === null) {
+      if (card.rank === null && card.percentile === null) {
         setError(unreadableError)
         setStep('upload')
         return
       }
 
-      const recognizedName = /[\p{L}\p{N}]/u.test(artistName) && Array.from(artistName).length <= 100 ? artistName : ''
-      setScan({ artistName: recognizedName, percentile, rank })
+      setScan(card)
       setStep('review')
     } catch {
       if (controller.signal.aborted) return
       setError(unreadableError)
       setStep('upload')
     }
-  }, [])
+  }, [entry])
 
   useEffect(() => {
     if (initialFile && !entry) void scanScreenshot(initialFile)
@@ -141,7 +198,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
       setError('Enter a display name.')
       return
     }
-    if (!/[\p{L}\p{N}]/u.test(artistName) || Array.from(artistName).length > 100) {
+    if (!validArtistName(artistName)) {
       setError('Enter the artist name printed on your card.')
       return
     }
@@ -152,27 +209,11 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     setSaving(true)
     setError('')
     try {
-      const response = await fetch(entry ? `/api/entries/${encodeURIComponent(entry.id)}` : '/api/entries', {
-        method: entry ? 'PATCH' : 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          name: cleanName,
-          artistName,
-          percentile: scan.percentile,
-          rank: scan.rank,
-          ...(artistId ? { artistId } : {}),
-          ...(artistUrl ? { artistUrl } : {}),
-          year: 2026,
-          ...(sharedStageId && !entry ? { sharedStageId } : {}),
-        }),
-        signal: controller.signal,
-      })
-      const result: { entry?: Entry, error?: string } = await response.json()
+      const result = await saveCard({ ...scan, name: cleanName, artistName, artistId, artistUrl,
+        sharedStageId: entry ? undefined : sharedStageId }, controller.signal, entry?.id)
       if (controller.signal.aborted) return
-      if (!response.ok || !result.entry) {
-        const failedMatch = response.status === 409 && result.error?.startsWith('Choose the artist stage')
-        const matchError = showSpotifyLink ? ambiguousLinkError : ambiguousError
-        setError(failedMatch ? matchError : result.error || 'Your card couldn’t be saved. Try again in a moment.')
+      if (!result.entry) {
+        setError(result.error)
         return
       }
       dialog.current?.close()
@@ -185,11 +226,83 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
     }
   }
 
-  const title = step === 'upload' ? 'Add your artist card' : step === 'reading' ? 'Reading your card' : entry ? 'Edit your card' : 'Review your card'
+  function editCollectionCard(index: number, change: Partial<CollectionCard>) {
+    setCollection(current => current?.map((row, i) => i === index ? { ...row, ...change, error: undefined } : row) ?? null)
+  }
+
+  function finishCollection(entries: Entry[] = []) {
+    dialog.current?.close()
+    onCollectionSaved(entries, true)
+  }
+
+  async function submitCollection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saveAbort.current || !collection) return
+    const cleanName = fanName.trim()
+    if (!cleanName) {
+      setError('Enter a display name.')
+      return
+    }
+
+    const controller = new AbortController()
+    saveAbort.current = controller
+    setSaving(true)
+    setError('')
+    const updated = [...collection]
+    const saved: Entry[] = []
+    const artists = new Set(collection.flatMap(row => row.saved ? [identity(row.saved.artistName)] : []))
+    try {
+      // The first successful request can establish the cookie used by all the later cards.
+      for (const [index, row] of collection.entries()) {
+        if (row.saved) continue
+        const name = cleanArtistName(row.artistName)
+        const rank = parseRank(row.rank)
+        const percentile = parsePercentile(row.percentile)
+        const duplicate = artists.has(identity(name))
+        const invalidStats = (row.rank.trim() && (rank === null || rank > 1_000_000_000)) ||
+          (row.percentile.trim() && percentile === null)
+        if (!validArtistName(name) || duplicate || invalidStats || (rank === null && percentile === null)) {
+          const error = !validArtistName(name) ? 'Check this artist name.'
+            : duplicate ? 'This artist already has a card in this upload.'
+            : invalidStats ? 'Check the numbers you entered.'
+            : 'Enter a Top Fan percentage or Global Fan rank to save this artist.'
+          updated[index] = { ...row, error }
+          continue
+        }
+        const selectedId = artist && identity(artist.name) === identity(name) ? artist.id : undefined
+        const result = await saveCard({
+          name: cleanName, artistName: name, rank, percentile, artistId: selectedId,
+          artistUrl: row.artistUrl.trim(), sharedStageId, preserveMissingStats: true,
+        }, controller.signal)
+        if (controller.signal.aborted) return
+        updated[index] = { ...row, saved: result.entry, error: result.error }
+        if (result.entry) {
+          artists.add(identity(result.entry.artistName))
+          saved.push(result.entry)
+        } else if (result.blocked) {
+          break
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) setError('The connection was interrupted. Try saving the remaining stages again.')
+    } finally {
+      saveAbort.current = null
+      if (!controller.signal.aborted) {
+        setSaving(false)
+        setCollection(updated)
+        if (updated.every(row => row.saved)) finishCollection(saved)
+        else if (saved.length) onCollectionSaved(saved, false)
+      }
+    }
+  }
+
+  const title = step === 'upload' ? 'Add your artist cards' : step === 'reading' ? 'Reading your cards'
+    : entry ? 'Edit your card' : collection ? 'Review your top artists' : 'Review your card'
+  const savedCount = collection?.filter(row => row.saved).length ?? 0
 
   return (
     <dialog
-      className="card-dialog"
+      className={collection ? 'card-dialog card-dialog--collection' : 'card-dialog'}
       ref={dialog}
       aria-labelledby="card-dialog-title"
       onCancel={(event) => { event.preventDefault(); if (!saving) dismiss() }}
@@ -207,7 +320,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
         {step === 'upload' && <>
           {error
             ? <p role="alert" className="card-dialog__error">{error}</p>
-            : <p className="card-dialog__intro">Use a screenshot of your 2026 Wrapped Top Artist Trading Card.</p>}
+            : <p className="card-dialog__intro">Use a 2026 Wrapped artist card or the My Top Artists image.</p>}
           <div
             className={`card-dialog__drop${dragging ? ' card-dialog__drop--active' : ''}`}
             onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
@@ -227,6 +340,53 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           <p role="status">Reading the artist and fan stats on this device.</p>
           <progress value={progress || undefined} max={1} aria-label="Screenshot reading progress" />
         </div>}
+
+        {step === 'review' && collection && <form onSubmit={submitCollection} className="card-dialog__form">
+          <label>
+            Display name
+            <input value={fanName} onChange={event => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving || savedCount > 0} />
+          </label>
+          <p className="card-dialog__note">Check each artist and the numbers on their card. One fan stat is enough to save a stage.</p>
+          <div className="card-dialog__artists">
+            {collection.map((row, index) => <fieldset className="card-dialog__artist" key={index} disabled={saving || Boolean(row.saved)}>
+              <legend>Artist {index + 1}{row.saved && ' · Saved'}</legend>
+              <label>
+                Artist name
+                <input className="artist-name" value={row.artistName} onChange={event => editCollectionCard(index, { artistName: event.target.value, artistUrl: '' })}
+                  autoComplete="off" maxLength={100} />
+              </label>
+              <label>
+                Top Fan %
+                <input value={row.percentile} onChange={event => editCollectionCard(index, { percentile: event.target.value })}
+                  inputMode="decimal" placeholder="—" maxLength={24} />
+              </label>
+              <label>
+                Global Fan #
+                <input value={row.rank} onChange={event => editCollectionCard(index, { rank: event.target.value })}
+                  inputMode="numeric" placeholder="—" maxLength={16} />
+              </label>
+              {(row.error === ambiguousLinkError || row.artistUrl) && <label className="card-dialog__artist-link">
+                Spotify artist link
+                <input value={row.artistUrl} onChange={event => editCollectionCard(index, { artistUrl: event.target.value })}
+                  inputMode="url" autoComplete="off" placeholder="https://open.spotify.com/artist/…" maxLength={300} />
+              </label>}
+              {row.error && <p className="card-dialog__error">{row.error}</p>}
+            </fieldset>)}
+          </div>
+          <p className="card-dialog__notice">Your display name and card stats appear on each artist’s stage.</p>
+          {savedCount > 0 && <p role="status" className="card-dialog__note">
+            {savedCount} of {collection.length} stages saved. You can fill in the remaining details here or add a clearer card from My Festival later.
+          </p>}
+          {error && <p role="alert" className="card-dialog__error">{error}</p>}
+          <div className="card-dialog__actions">
+            {savedCount > 0
+              ? <button type="button" className="card-dialog__text-button" onClick={() => finishCollection()} disabled={saving}>Go to My Festival</button>
+              : <button type="button" className="card-dialog__text-button" onClick={() => photoInput.current?.click()} disabled={saving}>Replace screenshot</button>}
+            <button type="submit" disabled={saving} className="card-dialog__ticket">
+              {saving ? 'Saving…' : savedCount > 0 ? 'Save remaining stages' : 'Save stages'} <ArrowUpRight size={19} aria-hidden="true" />
+            </button>
+          </div>
+        </form>}
 
         {step === 'review' && scan && <form onSubmit={submit} className="card-dialog__form">
           {!entry && <p className="card-dialog__note">Check these details against your screenshot.</p>}

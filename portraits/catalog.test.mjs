@@ -21,7 +21,7 @@ test('a linked Spotify ID disambiguates artists with the same catalog name', asy
     Q42: singer('Q42', second),
   })
   assert.equal(await resolveStageMedia({ name: 'Luna', spotifyId: null }), null)
-  assert.deepEqual(await resolveStageMedia({ name: 'Luna', spotifyId: second }), { subject: 'Q42', spotifyId: second })
+  assert.deepEqual(await resolveStageMedia({ name: 'Luna', spotifyId: second }), { subject: 'Q42', spotifyId: second, isBand: false })
   assert.equal(await resolveStageMedia({ name: 'Luna', spotifyId: '3'.repeat(22) }), null)
 })
 
@@ -34,7 +34,7 @@ test('verified aliases resolve to a canonical identity, with no fuzzy-name guess
     Q23215: singer('Q23215', spotifyId),
     Q10: { id: 'Q10', claims: { P31: [claim({ id: 'Q215380' })] } },
   })
-  assert.deepEqual(await resolveStageMedia({ name: 'adele laurie blue adkins', spotifyId: null }), { subject: 'Q23215', spotifyId })
+  assert.deepEqual(await resolveStageMedia({ name: 'adele laurie blue adkins', spotifyId: null }), { subject: 'Q23215', spotifyId, isBand: false })
   assert.equal(await resolveStageMedia({ name: 'Adele Laurie Blue', spotifyId: null }), null)
   assert.equal(requests.mock.callCount(), 3)
 })
@@ -42,12 +42,20 @@ test('verified aliases resolve to a canonical identity, with no fuzzy-name guess
 test('a group can resolve by name and an existing subject can gain Spotify metadata without repeating name search', async context => {
   const spotifyId = '4Z8W4fKeB5YxbusRsdQVPb'
   const requests = catalog(context, [{ id: 'Q44190', label: 'Radiohead' }], {
-    Q44190: { id: 'Q44190', claims: { P31: [claim({ id: 'Q215380' })], P1902: [claim(spotifyId)] } },
+    Q44190: { id: 'Q44190', claims: { P31: [claim({ id: 'Q5741069' })], P1902: [claim(spotifyId)] } },
   })
-  const expected = { subject: 'Q44190', spotifyId }
+  const expected = { subject: 'Q44190', spotifyId, isBand: true }
   assert.deepEqual(await resolveStageMedia({ name: 'Radiohead', spotifyId: null }), expected)
   assert.deepEqual(await resolveStageMedia({ name: 'Radiohead', spotifyId: null, subject: expected.subject }), expected)
   assert.equal(requests.mock.callCount(), 3)
+})
+
+test('a deprecated group claim does not identify a band', async context => {
+  const spotifyId = '1vCWHaC5f2uS3yhpwWbIA6'
+  const artist = singer('Q505476', spotifyId)
+  artist.claims.P31 = [...human.P31, { ...claim({ id: 'Q215380' }), rank: 'deprecated' }]
+  catalog(context, [{ id: artist.id, label: 'Avicii' }], { [artist.id]: artist })
+  assert.deepEqual(await resolveStageMedia({ name: 'Avicii', spotifyId: null }), { subject: artist.id, spotifyId, isBand: false })
 })
 
 const photo = {
@@ -90,4 +98,24 @@ test('a reviewed head does not use bytes from a different Commons revision', asy
     return new Response('Different file', { headers: { 'content-type': 'image/jpeg' } })
   })
   assert.equal(await renderPortrait('Q27671080'), null)
+})
+
+test('reviewed identities require a matching catalog claim and respect a linked namesake', async context => {
+  const kenSpotifyId = '3gBZUcNeVumkeeJ19CY2sX'
+  const sombrSpotifyId = '4G9NDjRyZFDlJKMRL8hx3S'
+  const namesakeId = '2'.repeat(22)
+  const entities = {
+    Q114050700: singer('Q114050700', kenSpotifyId),
+    Q133444448: singer('Q133444448', sombrSpotifyId),
+    Q19667992: singer('Q19667992', namesakeId),
+  }
+  catalog(context, [{ id: 'Q114050700', label: 'Ken Carson' }, { id: 'Q19667992', label: 'Ken Carson' }], entities)
+  assert.deepEqual(await resolveStageMedia({ name: 'Ken Carson', spotifyId: null }),
+    { subject: 'Q114050700', spotifyId: kenSpotifyId, isBand: false })
+  assert.deepEqual(await resolveStageMedia({ name: 'sombr', spotifyId: null }),
+    { subject: 'Q133444448', spotifyId: sombrSpotifyId, isBand: false })
+  assert.deepEqual(await resolveStageMedia({ name: 'Ken Carson', spotifyId: namesakeId }),
+    { subject: 'Q19667992', spotifyId: namesakeId, isBand: false })
+  entities.Q133444448 = singer('Q133444448', namesakeId)
+  assert.equal(await resolveStageMedia({ name: 'sombr', spotifyId: null }), null)
 })

@@ -1,4 +1,5 @@
 import type { Worker } from 'tesseract.js'
+import { hasCollectionEvidence, readArtistCollection } from './ocr-collection.ts'
 
 export interface CardStats {
   artistName: string | null
@@ -239,11 +240,23 @@ function cardCrop(
   return crop
 }
 
-export async function readCardImage(
+export type WrappedScan = { kind: 'single'; card: CardStats } | { kind: 'collection'; cards: CardStats[] }
+
+export function readWrappedImage(file: File, signal: AbortSignal, onProgress: (number: number) => void): Promise<WrappedScan> {
+  return readImage(file, signal, onProgress, true)
+}
+
+export async function readCardImage(file: File, signal: AbortSignal, onProgress: (number: number) => void): Promise<CardStats> {
+  const result = await readImage(file, signal, onProgress, false)
+  return result.kind === 'single' ? result.card : result.cards[0]
+}
+
+async function readImage(
   file: File,
   signal: AbortSignal,
   onProgress: (number: number) => void,
-): Promise<CardStats> {
+  allowCollection: boolean,
+): Promise<WrappedScan> {
   const { createWorker, OEM, PSM } = await import('tesseract.js')
   signal.throwIfAborted()
   const bitmap = await createImageBitmap(file)
@@ -270,6 +283,7 @@ export async function readCardImage(
   const timeout = window.setTimeout(() => rejectRead(new Error('Image reading timed out')), 25_000)
   let worker: Worker | undefined
   let finished = false
+  let readingCollection = false
   try {
     const start = createWorker('eng', OEM.LSTM_ONLY, {
       workerPath: new URL('worker.min.js', base).href,
@@ -277,7 +291,7 @@ export async function readCardImage(
       langPath: new URL('lang', base).href,
       workerBlobURL: false,
       logger: ({ status, progress }) => {
-        if (!finished && status === 'recognizing text') onProgress(progress)
+        if (!finished && !readingCollection && status === 'recognizing text') onProgress(allowCollection ? progress * 0.28 : progress)
       },
       errorHandler: (error) => rejectRead(new Error(String(error))),
     }).then(async (started) => {
@@ -295,10 +309,28 @@ export async function readCardImage(
     const ratio = canvas.width / canvas.height
     const isStory = ratio >= 0.42 && ratio <= 0.6 && storyHeading.test(data.text)
     const isExport = ratio >= 0.5 && ratio <= 0.62 && exportHeading.test(data.text)
+    if (allowCollection && !isStory && !isExport && hasCollectionEvidence(data.text)) {
+      readingCollection = true
+      const cards = await readArtistCollection(
+        canvas, PSM,
+        async (image, blocks) => (await Promise.race([scanner.recognize(image, {}, { blocks }), interruption])).data,
+        (mode, whitelist = '') => Promise.race([
+          scanner.setParameters({ tessedit_pageseg_mode: mode, tessedit_char_whitelist: whitelist }),
+          interruption,
+        ]),
+        { percentile: parsePercentile, rank: parseRank },
+        onProgress,
+      )
+      signal.throwIfAborted()
+      // Whole-image OCR cannot safely pair stats with artists when the list is incomplete.
+      if (!cards) throw new Error('Could not read the five-artist list')
+      return { kind: 'collection', cards }
+    }
+    const single = (): WrappedScan => ({ kind: 'single', card: parsed })
     const carousel = isStory || isExport ? null : carouselLayout(canvas)
     let layout: CardLayout
     if (isStory) {
-      if (parsed.artistName && parsed.percentile !== null && parsed.rank !== null) return parsed
+      if (parsed.artistName && parsed.percentile !== null && parsed.rank !== null) return single()
       // The labels below the artist move with the story card if the heading or safe area grows.
       const labels = data.blocks?.flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines))
       const rankMark = labels?.find(({ text, bbox }) =>
@@ -318,7 +350,7 @@ export async function readCardImage(
       layout = shareCard
     } else if (carousel) {
       layout = carousel
-    } else return parsed
+    } else return single()
 
     const readCrop = async (crop: Crop, contrast?: number) => {
       const { data } = await Promise.race([scanner.recognize(cardCrop(canvas, ...crop, contrast)), interruption])
@@ -328,7 +360,7 @@ export async function readCardImage(
       await Promise.race([scanner.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE }), interruption])
       if (carousel) {
         const captions = await readCrop(carousel.captions)
-        if (!carouselCaptions.test(captions)) return parsed
+        if (!carouselCaptions.test(captions)) return single()
         // Whole-screen text can include the music overlay and neighboring cards.
         parsed = { artistName: null, percentile: null, rank: null }
         await Promise.race([scanner.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK }), interruption])
@@ -355,7 +387,7 @@ export async function readCardImage(
       // Keep results already read if a supplemental crop fails or runs out of time.
       signal.throwIfAborted()
     }
-    return parsed
+    return single()
   } finally {
     finished = true
     window.clearTimeout(timeout)

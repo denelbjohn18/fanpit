@@ -10,6 +10,7 @@ import "./arena.css";
 type ArenaProps = {
   artist: { id: string; name: string };
   portrait: ArtistPortrait | null;
+  isBand: boolean;
   entries: Entry[];
   highlighted: Entry[];
   ownId?: string;
@@ -77,7 +78,7 @@ function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView
 }
 
 export default function Arena({
-  artist, portrait, entries, highlighted, ownId, spotlightId, revision, pins, onPin, onShare, onEdit, onReport, onMore,
+  artist, portrait, isBand, entries, highlighted, ownId, spotlightId, revision, pins, onPin, onShare, onEdit, onReport, onMore,
   demo = false, loadingMore = false, color, panelOpen, onPanelOpenChange,
 }: ArenaProps) {
   const scene = useRef<HTMLDivElement>(null);
@@ -142,7 +143,7 @@ export default function Arena({
       <div className="arena-scene" ref={scene}>
         <canvas className="arena-field" ref={canvas} aria-hidden="true" />
         <div className="arena-art" ref={art}>
-          <StagePerformer portrait={portrait} />
+          <StagePerformer portrait={portrait} isBand={isBand} />
           <div className="arena-markers" role="group" aria-label="Fan positions">
             {positioned.map(({ entry, x, y }) => {
               const isOwn = ownId === entry.id;

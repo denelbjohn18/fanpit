@@ -3,7 +3,7 @@ import type { PortraitCredit } from '../src/types.ts';
 
 export interface PortraitProcessor {
   resolve(artist: { name: string; spotifyId: string | null; subject?: string | null }):
-    Promise<{ subject: string; spotifyId: string | null } | null>;
+    Promise<{ subject: string; spotifyId: string | null; isBand: boolean } | null>;
   render(subject: string): Promise<{ webp: string; credit: PortraitCredit } | null>;
 }
 
@@ -19,7 +19,7 @@ const retryUnavailable = 7 * 24 * retryLater;
 
 type Job = { claim: string | null; nextAttempt: number };
 type StageArtist = { id: string; name: string; spotifyId?: string | null };
-type Mapping = Job & { subject: string | null; spotifyId: string | null };
+type Mapping = Job & { subject: string | null; spotifyId: string | null; isBand: number | null };
 type Portrait = Job & { credit: string | null; revision: number };
 
 async function generate(
@@ -65,7 +65,7 @@ async function resolve(
   const acquired = await db.prepare(`INSERT INTO stage_portrait_subjects (artist_id, claim, next_attempt_at)
     VALUES (?, ?, ?) ON CONFLICT (artist_id) DO UPDATE
     SET claim = excluded.claim, next_attempt_at = excluded.next_attempt_at
-    WHERE stage_portrait_subjects.next_attempt_at <= ? AND (stage_portrait_subjects.subject_id IS NULL
+    WHERE stage_portrait_subjects.next_attempt_at <= ? AND (stage_portrait_subjects.is_band IS NULL
       OR (? IS NULL AND stage_portrait_subjects.spotify_id IS NULL))
     RETURNING subject_id AS subject`).bind(artist.id, claim, now + lease, now, artist.spotifyId ?? null)
     .first<Pick<Mapping, 'subject'>>();
@@ -81,11 +81,14 @@ async function resolve(
     cooldown = retryLater;
   }
   const spotifyId = identity?.spotifyId && spotifyIdPattern.test(identity.spotifyId) ? identity.spotifyId : null;
+  const isBand = typeof identity?.isBand === 'boolean' ? Number(identity.isBand) : null;
   const saved = await db.prepare(`UPDATE stage_portrait_subjects SET
-      subject_id = COALESCE(subject_id, ?), spotify_id = COALESCE(spotify_id, ?), claim = NULL, next_attempt_at = ?
-    WHERE artist_id = ? AND claim = ? RETURNING subject_id AS subject`)
-    .bind(identity?.subject ?? null, spotifyId, Date.now() + cooldown, artist.id, claim).first<Pick<Mapping, 'subject'>>();
-  if (saved?.subject) await generate(db, processor, saved.subject);
+      subject_id = COALESCE(subject_id, ?), spotify_id = COALESCE(spotify_id, ?),
+      is_band = COALESCE(?, is_band), claim = NULL, next_attempt_at = ?
+    WHERE artist_id = ? AND claim = ? RETURNING subject_id AS subject, is_band AS isBand`)
+    .bind(identity?.subject ?? null, spotifyId, isBand, Date.now() + cooldown, artist.id, claim)
+    .first<Pick<Mapping, 'subject' | 'isBand'>>();
+  if (saved?.subject && saved.isBand !== 1) await generate(db, processor, saved.subject);
 }
 
 function schedule(runtime: PortraitRuntime, job: Promise<void>) {
@@ -101,16 +104,18 @@ export function warmStageMedia(db: SqlDatabase, artist: StageArtist, runtime?: P
 export async function stagePortraitStatus(
   db: SqlDatabase, artist: StageArtist, runtime?: PortraitRuntime,
 ) {
-  const mapping = await db.prepare(`SELECT subject_id AS subject, spotify_id AS spotifyId, claim, next_attempt_at AS nextAttempt
+  const mapping = await db.prepare(`SELECT subject_id AS subject, spotify_id AS spotifyId, is_band AS isBand, claim,
+      next_attempt_at AS nextAttempt
     FROM stage_portrait_subjects WHERE artist_id = ?`).bind(artist.id).first<Mapping>();
   const now = Date.now();
   const spotifyId = artist.spotifyId ?? mapping?.spotifyId;
   const media = spotifyId ? { spotifyId } : {};
-  const needsLookup = !mapping?.subject || !spotifyId;
+  const needsLookup = mapping?.isBand == null || !spotifyId;
   const startLookup = runtime && needsLookup && (!mapping || mapping.nextAttempt <= now);
   const resolving = runtime && needsLookup && (startLookup || mapping?.claim);
   if (startLookup) warmStageMedia(db, artist, runtime);
-  const details = resolving && !spotifyId ? { ...media, resolving: true as const } : media;
+  const details = resolving ? { ...media, resolving: true as const } : media;
+  if (mapping?.isBand === 1) return { status: 'unavailable', ...details, isBand: true };
   if (mapping?.subject) {
     const subject = mapping.subject;
     const photo = await db.prepare(`SELECT p.claim, p.next_attempt_at AS nextAttempt,
@@ -128,7 +133,7 @@ export async function stagePortraitStatus(
       return { status: photo.claim && runtime ? 'pending' : 'unavailable', ...details };
     }
     if (runtime) {
-      if (!startLookup) schedule(runtime, generate(db, runtime, subject));
+      if (!resolving) schedule(runtime, generate(db, runtime, subject));
       return { status: 'pending', ...details };
     }
   }

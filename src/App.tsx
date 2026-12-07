@@ -431,6 +431,7 @@ function StageView({ me, revision, onAdd, onBack, onReport, announce, onSettled,
         <Arena
           artist={currentStage.artist}
           portrait={media?.portrait ?? null}
+          isBand={media?.isBand === true}
           entries={entries}
           highlighted={highlighted}
           ownId={own?.id}
@@ -693,6 +694,21 @@ export default function App() {
     announce(movedMessage ?? (card?.entry ? 'Card updated.' : 'You’re in the crowd.'))
   }
 
+  function saveCollection(entries: Entry[], complete: boolean) {
+    if (entries.length > 0) {
+      setMe(previous => {
+        const merged = new Map(previous.entries.map(entry => [entry.id, entry]))
+        for (const entry of entries) merged.set(entry.id, entry)
+        return { name: entries[0].name, entries: [...merged.values()] }
+      })
+      setRevision(current => current + 1)
+      announce(entries.length === 1 ? '1 stage saved.' : `${entries.length} stages saved.`)
+    }
+    if (!complete) return
+    setCard(null)
+    navigate('/my-festival', { state: { lineupOpen: true } })
+  }
+
   function openConfirm(next: Confirm) {
     setConfirmError('')
     setConfirm(next)
@@ -777,7 +793,7 @@ export default function App() {
         if (file) setCard({ artist: pendingArtist.current, initialFile: file })
       }} />
       {card && <Suspense fallback={null}>
-        <CardDialog initialFile={card.initialFile} name={me.name} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} />
+        <CardDialog initialFile={card.initialFile} name={me.name} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} onCollectionSaved={saveCollection} />
       </Suspense>}
       {landingPanel && <LandingDialog panel={landingPanel} onClose={() => setLandingPanel(null)}
         profile={profileStatus === 'ready' ? me : profileStatus} skipAnimation={skipAnimation}

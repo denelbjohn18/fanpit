@@ -274,17 +274,21 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase, portraits?:
   const artist = await resolveArtist(db, claim.artistName, claim.artistId, claim.spotifyId);
   const time = Date.now();
   const now = new Date(time).toISOString();
+  const preserveMissingStats = body.preserveMissingStats === true ? 1 : 0;
   let entry: Omit<Entry, 'artistName'> | null;
   try {
     entry = await db.prepare(`INSERT INTO entries
       (id, owner_hash, artist_id, name, percentile, rank, year, created_at, updated_at)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT ${SESSION_REVOKED}
       ON CONFLICT (owner_hash, artist_id, year) DO UPDATE SET
-        name = excluded.name, percentile = excluded.percentile, rank = excluded.rank,
+        name = excluded.name,
+        percentile = COALESCE(excluded.percentile, CASE WHEN ? THEN entries.percentile END),
+        rank = COALESCE(excluded.rank, CASE WHEN ? THEN entries.rank END),
         updated_at = excluded.updated_at
       WHERE entries.hidden_at IS NULL
       RETURNING ${RETURNED_ENTRY_FIELDS}`)
-      .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now, revokedKey, time)
+      .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now, revokedKey, time,
+        preserveMissingStats, preserveMissingStats)
       .first<Omit<Entry, 'artistName'>>();
   } catch (error) {
     if (error instanceof Error && error.message.includes('active_stage_limit')) {

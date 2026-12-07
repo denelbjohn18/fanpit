@@ -30,7 +30,8 @@ async function testDatabase() {
   const third = await readFile(new URL('../migrations/0003_artist_portraits.sql', import.meta.url), 'utf8');
   const fourth = await readFile(new URL('../migrations/0004_stage_media.sql', import.meta.url), 'utf8');
   const fifth = await readFile(new URL('../migrations/0005_portrait_revisions.sql', import.meta.url), 'utf8');
-  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\n${fourth}\n${fifth}\nCOMMIT;`);
+  const sixth = await readFile(new URL('../migrations/0006_stage_bands.sql', import.meta.url), 'utf8');
+  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\n${fourth}\n${fifth}\n${sixth}\nCOMMIT;`);
   return { client, db: tursoDatabase(client) };
 }
 
@@ -50,7 +51,7 @@ test('concurrent visits and stage aliases share one background cutout', { timeou
   };
   const runtime: PortraitRuntime = {
     waitUntil: job => { jobs.push(job); },
-    resolve: async () => { resolutions++; return { subject: 'Q23215', spotifyId: null }; },
+    resolve: async () => { resolutions++; return { subject: 'Q23215', spotifyId: null, isBand: false }; },
     render: async () => {
       renders++;
       rendering();
@@ -129,7 +130,7 @@ test('a missing source and a failed cutout are not retried on every visit', asyn
       waitUntil: job => { jobs.push(job); },
       resolve: async ({ name }) => {
         calls++;
-        return name === 'Failed Artist' ? { subject: 'Q12345', spotifyId: null } : null;
+        return name === 'Failed Artist' ? { subject: 'Q12345', spotifyId: null, isBand: false } : null;
       },
       render: async () => { calls++; throw new Error('Temporarily offline'); },
     };
@@ -152,13 +153,19 @@ test('publishing queues shared media and reuses a stage when the inferred Spotif
   const { client, db } = await testDatabase();
   const jobs: Promise<void>[] = [];
   const spotifyId = '4Z8W4fKeB5YxbusRsdQVPb';
+  let renders = 0;
+  let lookups = 0;
+  let finishReclassification = () => {};
+  const reclassifying = new Promise<void>(resolve => { finishReclassification = resolve; });
   const runtime: PortraitRuntime = {
     waitUntil: job => { jobs.push(job); },
     resolve: async (artist) => {
-      assert.deepEqual(artist, { name: 'Radiohead', spotifyId: null, subject: null });
-      return { subject: 'Q44190', spotifyId };
+      const subject = lookups++ === 0 ? null : 'Q44190';
+      assert.deepEqual(artist, { name: 'Radiohead', spotifyId: null, subject });
+      if (subject) await reclassifying;
+      return { subject: 'Q44190', spotifyId, isBand: true };
     },
-    render: async () => null,
+    render: async () => { renders++; return null; },
   };
   const origin = 'https://fanpit.example';
   const add = (artistUrl?: string) => handleApiRequest(new Request(origin + '/api/entries', {
@@ -178,10 +185,25 @@ test('publishing queues shared media and reuses a stage when the inferred Spotif
     assert.deepEqual(stage.artist, {
       id: entry.artistId, name: 'Radiohead', count: 1, spotifyId,
     });
-    assert.deepEqual(await (await get('portrait')).json(), { status: 'unavailable', spotifyId });
+    assert.deepEqual(await (await get('portrait')).json(), { status: 'unavailable', spotifyId, isBand: true });
+    await client.execute({
+      sql: 'UPDATE stage_portrait_subjects SET is_band = NULL, next_attempt_at = 0 WHERE artist_id = ?',
+      args: [entry.artistId],
+    });
+    const getLivePortrait = () => handleApiRequest(new Request(`${origin}/api/stage/${entry.artistId}/portrait`), db, undefined, null, runtime);
+    const pending = await getLivePortrait();
+    assert.deepEqual(await pending.json(), { status: 'pending', spotifyId, resolving: true });
+    assert.deepEqual(await (await getLivePortrait()).json(), { status: 'pending', spotifyId, resolving: true });
+    assert.equal(jobs.length, 2);
+    finishReclassification();
+    await Promise.all(jobs);
+    assert.deepEqual(await (await get('portrait')).json(), { status: 'unavailable', spotifyId, isBand: true });
+    assert.equal(lookups, 2);
+    assert.equal(renders, 0);
     const linked = await add(`https://open.spotify.com/artist/${spotifyId}`);
     assert.equal((await linked.json<Result>()).entry?.artistId, entry.artistId);
   } finally {
+    finishReclassification();
     await Promise.all(jobs);
     client.close();
   }
@@ -218,12 +240,15 @@ test('an anonymous browser can correct a claim at its five-stage limit', async (
 
     const before = await handleApiRequest(new Request(`${origin}/api/me`, { headers: { cookie } }), db);
     const order = (await before.json<Result>()).entries?.map((entry) => entry.id);
-    const correction = await post('/api/entries', { ...body, name: 'Changed Alias', artistId: first.artistId, artistName, rank: 21 }, cookie);
+    const correction = await post('/api/entries', {
+      ...body, name: 'Changed Alias', artistId: first.artistId, artistName, rank: 21, percentile: null, preserveMissingStats: true,
+    }, cookie);
     assert.equal(correction.status, 200);
     const corrected = (await correction.json<Result>()).entry;
     assert.equal(corrected?.id, first.id);
     assert.equal(corrected?.createdAt, first.createdAt);
     assert.equal(corrected?.rank, 21);
+    assert.equal(corrected?.percentile, body.percentile);
     assert.equal(corrected?.avatarIndex, first.avatarIndex);
     const after = await handleApiRequest(new Request(`${origin}/api/me`, { headers: { cookie } }), db);
     const festival = await after.json<Result>();

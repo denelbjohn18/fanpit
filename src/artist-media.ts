@@ -4,6 +4,7 @@ import type { ArtistPortrait } from './types'
 interface StageMedia {
   portrait?: ArtistPortrait
   spotifyId?: string
+  isBand?: boolean
 }
 
 export function useStageMedia(artistId: string | undefined): StageMedia | undefined {
@@ -29,11 +30,12 @@ export function useStageMedia(artistId: string | undefined): StageMedia | undefi
         if (!response.ok || signal.aborted) return
         const data: StageMedia & { status: string; resolving?: boolean } = await response.json()
         if (signal.aborted) return
-        if (data.portrait || data.spotifyId) {
+        if (data.portrait || data.spotifyId || data.isBand === true) {
           setResult(current => ({
             artistId: id,
-            portrait: data.portrait ?? (current?.artistId === id ? current.portrait : undefined),
+            portrait: data.isBand === true ? undefined : data.portrait ?? (current?.artistId === id ? current.portrait : undefined),
             spotifyId: data.spotifyId ?? (current?.artistId === id ? current.spotifyId : undefined),
+            isBand: data.isBand === true || (current?.artistId === id && current.isBand === true),
           }))
         }
         retryDelay = 2_000

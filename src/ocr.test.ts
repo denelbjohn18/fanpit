@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { hasCollectionEvidence, selectCardStat } from './ocr-collection.ts'
 import { findCarouselDivider, parseCardText, parsePercentile, parseRank } from './ocr.ts'
 
 test('reads named fan values independently from the other trading-card stats', () => {
@@ -78,4 +79,26 @@ test('accepts localized numeric text without coercing unknown or negative values
   assert.equal(parsePercentile('<0.005%'), null)
   assert.equal(parseRank('3.14'), null)
   assert.equal(parseRank('-2'), null)
+})
+
+test('recognizes the five-artist export by its title or numbered list', () => {
+  assert.equal(hasCollectionEvidence('My Top Artists'), true)
+  assert.equal(hasCollectionEvidence('1 Future\n2 Don Toliver\n3 Drake\n4 Playboi Carti\n5 Ken Carson'), true)
+  assert.equal(hasCollectionEvidence('My Top Artist\n1 Future\nTop Fan %\n0.6%'), false)
+})
+
+test('leaves a fan stat blank when the crop is hidden or OCR readings disagree', () => {
+  assert.equal(selectCardStat([{ value: null, confidence: 0 }]), null)
+  assert.equal(selectCardStat([{ value: 367759, confidence: 92 }]), null)
+  assert.equal(selectCardStat([
+    { value: 732300, confidence: 78 },
+    { value: 732300, confidence: 72 },
+    { value: 732100, confidence: 85 },
+    { value: 732100, confidence: 65 },
+  ]), null)
+  assert.equal(selectCardStat([
+    { value: 367759, confidence: 91 },
+    { value: null, confidence: 0 },
+    { value: 367759, confidence: 88 },
+  ]), 367759)
 })
