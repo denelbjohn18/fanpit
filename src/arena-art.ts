@@ -3,6 +3,7 @@ export const ARENA_HEIGHT = 660;
 export const ARENA_X = 450;
 export const ARENA_Y = 334;
 
+const PERFORMER_Y = ARENA_Y + 25;
 const TAU = Math.PI * 2;
 const INK = "#292b23";
 const GROUND = "#c6c6a5";
@@ -21,8 +22,33 @@ interface Viewport {
   artWidth: number;
 }
 
+// Clockwise outline of the truss and platform, including their strokes.
+const stageOutline: readonly Point[] = [
+  [-118, -97], [118, -97], [132, -19], [132, 41], [92, 73],
+  [-93, 73], [-130, 43], [-130, -17],
+];
+const stageEdges = stageOutline.map(([x, y], index) => {
+  const [endX, endY] = stageOutline[(index + 1) % stageOutline.length];
+  const length = Math.hypot(endX - x, endY - y);
+  return { x, y, normalX: (endY - y) / length, normalY: (x - endX) / length };
+});
+
 export function fanRadius(percentile: number): number {
   return 112 + 170 * Math.log10(1 + 1000 * percentile) / Math.log10(100001);
+}
+
+export function fanStageClearance(x: number, y: number, scale: number): number {
+  // Include raised hands, hair, shoes and the full range of fan lean.
+  const halfWidth = 14 * scale + 1;
+  const aboveFeet = 28 * scale + 1;
+  const belowFeet = 4 * scale + 1;
+  let clearance = -Infinity;
+  for (const edge of stageEdges) {
+    const cornerX = x - ARENA_X - edge.x - Math.sign(edge.normalX) * halfWidth;
+    const cornerY = y - ARENA_Y - edge.y + (edge.normalY > 0 ? -aboveFeet : belowFeet);
+    clearance = Math.max(clearance, cornerX * edge.normalX + cornerY * edge.normalY);
+  }
+  return clearance;
 }
 
 function path(ctx: Painter, points: readonly Point[]) {
@@ -90,8 +116,12 @@ function drawFan(ctx: Painter, x: number, y: number, scale: number, accent: stri
   const hair = pick(HAIR, random);
   const shirt = random() < .05 ? accent : pick(CLOTHES, random);
   const pants = pick(TROUSERS, random);
-  const face = Math.sign(ARENA_X - x);
-  const showsFace = y < ARENA_Y || random() < .36;
+  const towardX = ARENA_X - x;
+  const towardY = (PERFORMER_Y - y) / .78;
+  const distance = Math.hypot(towardX, towardY);
+  const turn = towardX / distance;
+  const front = towardY / distance;
+  const showsFace = front > -.35;
   const hat = random();
   const lean = (random() - .5) * .2;
   const stand = (random() - .5) * 3;
@@ -110,26 +140,37 @@ function drawFan(ctx: Painter, x: number, y: number, scale: number, accent: stri
   limb(ctx, [left, leftElbow, leftHand], skin, 2.25);
   limb(ctx, [right, rightElbow, rightHand], skin, 2.25);
   polygon(ctx, [[-3, -16], [3.1, -16], [6.5, -13], [5, -10], [4.5, -7], [-4.7, -7], [-5, -10], [-6.4, -13]], shirt, 1.25);
-  line(ctx, [[-2.4, -15.3], [0, -14], [2.3, -15.1]], "#403b3277", .8);
+  line(ctx, [[-2.4, -15.3], [turn, showsFace ? -14 : -15.6], [2.3, -15.1]], "#403b3277", .8);
 
-  oval(ctx, face * .35, -20, 4.3, 4.6, skin, 1.2);
+  oval(ctx, turn * .55, -20, 4.3, 4.6, skin, 1.2);
+  if (!showsFace) oval(ctx, turn * .55, -21, 4.35, 4.25, hair, 1);
   if (hat < .17) {
-    oval(ctx, -.8 * face, -22.1, 4.7, 3.4, hair, .8);
-    for (const offset of [-2.6, .1, 2.7]) oval(ctx, offset - .5 * face, -24.4, 1.8, 1.7, hair);
+    oval(ctx, -.8 * turn, -22.1, 4.7, 3.4, hair, .8);
+    for (const offset of [-2.6, .1, 2.7]) oval(ctx, offset - .5 * turn, -24.4, 1.8, 1.7, hair);
   } else if (hat < .32) {
     oval(ctx, 0, -22.5, 4.7, 2.9, shirt, 1.05);
-    line(ctx, [[-.6 * face, -21.8], [6.1 * face, -21.1]], INK, 1.5);
+    if (showsFace) {
+      const brim = turn * 2.8;
+      line(ctx, [[brim - 3.2, -21.8], [brim + 3.2, -21.8]], INK, 1.5);
+    } else {
+      line(ctx, [[-1.6, -21.1], [1.6, -21.1]], INK, 1);
+    }
   } else if (hat < .47) {
-    oval(ctx, -2.1 * face, -21.4, 3.5, 4.5, hair, .75);
-    oval(ctx, -3.3 * face, -25.3, 2, 1.7, hair, .65);
+    oval(ctx, -2.1 * turn, -22, 3.5, 3.8, hair, .75);
+    oval(ctx, -3.3 * turn, -25.3, 2, 1.7, hair, .65);
   } else {
-    oval(ctx, -.7 * face, -23, 4.15, 2.6, hair, .7);
-    if (!showsFace) oval(ctx, -.9 * face, -20.5, 3.2, 3.2, hair);
+    oval(ctx, -.7 * turn, -23, 4.15, 2.6, hair, .7);
   }
 
   if (showsFace) {
-    oval(ctx, face * 2.1, -20.2, .57, .72, INK);
-    line(ctx, [[3.2 * face, -18.2], [2.2 * face, -17.9]], "#58372d", .7);
+    const eyeCenter = turn * 2.1;
+    if (front > .72) {
+      oval(ctx, eyeCenter - 1.25, -19.5, .52, .66, INK);
+      oval(ctx, eyeCenter + 1.25, -19.5, .52, .66, INK);
+    } else {
+      oval(ctx, eyeCenter + turn * .45, -19.5, .57, .72, INK);
+    }
+    line(ctx, [[eyeCenter - .55, -17.5], [eyeCenter + .55, -17.5]], "#58372d", .7);
   }
   ctx.restore();
 }
@@ -142,8 +183,15 @@ function drawCrowd(ctx: Painter, accent: string, left: number, top: number, widt
       const random = randomSequence(Math.imul(row + 921, 73856093) ^ Math.imul(column - 113, 19349663));
       const x = column * columnStep + (row % 2) * (columnStep / 2) + (random() - .5) * 13;
       const y = row * rowStep + (random() - .5) * 12;
-      const stageClearance = ((x - ARENA_X) / 136) ** 2 + ((y - ARENA_Y + 2) / 65) ** 2;
-      if (stageClearance > 1) drawFan(ctx, x, y, .69 + random() * .36, accent, random);
+      const scale = .69 + random() * .36;
+      const clearance = fanStageClearance(x, y, scale);
+      if (clearance <= 0) continue;
+
+      // Draw the nearest rows in toward the stage while keeping every sprite clear.
+      const pull = .8 * clearance * Math.max(0, 1 - clearance / (2 * rowStep));
+      const distance = Math.hypot(ARENA_X - x, PERFORMER_Y - y);
+      const approach = pull / distance;
+      drawFan(ctx, x + (ARENA_X - x) * approach, y + (PERFORMER_Y - y) * approach, scale, accent, random);
     }
   }
 }
@@ -192,7 +240,6 @@ function drawStage(ctx: Painter, accent: string) {
   ctx.translate(ARENA_X, ARENA_Y);
   const deck = [[-126, -16], [-101, -56], [96, -56], [128, -19], [123, 25], [89, 56], [-92, 56], [-128, 27]] as const;
 
-  oval(ctx, 4, 28, 133, 47, "#41462e59");
   polygon(ctx, deck.map(([x, y]) => [x + 2, y + 15]), "#4b4d3e", 2);
   polygon(ctx, [[-128, 27], [-92, 56], [89, 56], [123, 25], [125, 40], [91, 71], [-90, 71], [-126, 42]], "#66604e", 2);
   polygon(ctx, deck, "#f1e7cb", 2.4);
@@ -245,6 +292,7 @@ export function drawArena(canvas: HTMLCanvasElement, accent: string, viewport?: 
     for (let x = Math.floor(left / 6) * 6; x <= left + worldWidth; x += 6) ctx.fillRect(x + (y % 12) / 2, y, .9, .8);
   }
 
+  oval(ctx, ARENA_X + 4, ARENA_Y + 28, 133, 47, "#41462e59");
   drawCrowd(ctx, accent, left, top, worldWidth, worldHeight);
   drawStage(ctx, accent);
 }

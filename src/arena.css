@@ -63,8 +63,19 @@
   box-shadow: 0 0 0 2px #25251d, 0 3px 0 #25251d;
   transition: transform .15s ease;
 }
+.arena-marker.is-you {
+  --arena-marker-size: var(--arena-own-marker-size);
+  z-index: 1;
+}
 .arena-marker.is-you > svg {
   border-color: var(--acid);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .arena-marker.is-you > svg { animation: arena-marker-hop 3.2s ease-in-out infinite; }
+}
+@keyframes arena-marker-hop {
+  0%, 44%, 100% { transform: translateY(0); }
+  22% { transform: translateY(calc(-1 * var(--arena-own-marker-lift))); }
 }
 .arena-marker:hover,
 .arena-marker:focus-visible { z-index: 1; }
@@ -84,8 +95,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.arena-marker.is-you { z-index: 1; }
-
 .arena-leaderboard {
   position: absolute;
   z-index: 4;

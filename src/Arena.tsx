@@ -1,6 +1,7 @@
 import { CaretDown, Flag, PushPin, ShareNetwork } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ARENA_HEIGHT, ARENA_WIDTH, ARENA_X, ARENA_Y, drawArena, fanRadius } from "./arena-art";
+import { ARENA_HEIGHT, ARENA_WIDTH, drawArena } from "./arena-art";
+import { markerSize, ownMarkerLift, ownMarkerSize, positionFans, type ArtView } from "./arena-markers";
 import { compareFans, rankCrowdFans } from "./arena-ranking";
 import { FanAvatar } from "./fan-avatar";
 import StagePerformer from "./StagePerformer";
@@ -29,52 +30,15 @@ type ArenaProps = {
   onPanelOpenChange: (open: boolean) => void;
 };
 
-type ArtView = { width: number; height: number; artWidth: number };
-type PositionedFan = { entry: Entry; x: number; y: number };
-
 const locale = typeof navigator === "undefined" ? "en" : navigator.language;
 const rankFormat = new Intl.NumberFormat(locale);
 const percentFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
-const markerSize = 56;
 
 function fanStats(fan: Entry) {
   return [
     fan.percentile === null ? null : `Top ${percentFormat.format(fan.percentile)}%`,
     fan.rank === null ? null : `#${rankFormat.format(fan.rank)}`,
   ].filter(Boolean).join(" · ");
-}
-
-function angleFor(id: string) {
-  let seed = 2166136261;
-  for (const letter of id) seed = Math.imul(seed ^ letter.codePointAt(0)!, 16777619);
-  return (seed >>> 0) / 4294967296 * Math.PI * 2;
-}
-
-function positionFans(entries: Entry[], ownId: string | undefined, view: ArtView): PositionedFan[] {
-  const positions: PositionedFan[] = [];
-  const unitsPerPixel = ARENA_WIDTH / view.artWidth;
-  const markerRadius = markerSize * unitsPerPixel / 2;
-  const gap = (markerSize + 12) * unitsPerPixel;
-  const halfWidth = view.width * unitsPerPixel / 2;
-  const halfHeight = view.height * unitsPerPixel / 2;
-  for (const entry of entries) {
-    const radius = entry.percentile === null ? 250 : fanRadius(entry.percentile) + 48;
-    const start = entry.id === ownId ? 2.4 : angleFor(entry.id);
-    for (let slot = 0; slot < 72; slot++) {
-      const angle = start + slot * 2.399963;
-      const dx = Math.cos(angle) * radius;
-      const dy = Math.sin(angle) * radius * .78;
-      const x = ARENA_X + dx;
-      const y = ARENA_Y + dy;
-      if (Math.abs(dx) + gap / 2 > halfWidth || Math.abs(dy) + gap > halfHeight) continue;
-      if (Math.abs(dx) < 130 + markerRadius && y > 243 - markerRadius && y < 420 + markerRadius) continue;
-      if (Math.abs(dx) < 144 * unitsPerPixel && y > 396 && y < 412 + 2 * gap) continue;
-      if (positions.some(fan => (x - fan.x) ** 2 + (y - fan.y) ** 2 < gap ** 2)) continue;
-      positions.push({ entry, x, y });
-      break;
-    }
-  }
-  return positions;
 }
 
 export default function Arena({
@@ -138,7 +102,12 @@ export default function Arena({
   }
 
   return (
-    <section className="arena-page" style={{ "--arena-color": color, "--arena-marker-size": `${markerSize}px` } as CSSProperties}
+    <section className="arena-page" style={{
+      "--arena-color": color,
+      "--arena-marker-size": `${markerSize}px`,
+      "--arena-own-marker-size": `${ownMarkerSize}px`,
+      "--arena-own-marker-lift": `${ownMarkerLift}px`,
+    } as CSSProperties}
       aria-label={`${artist.name} stage`}>
       <div className="arena-scene" ref={scene}>
         <canvas className="arena-field" ref={canvas} aria-hidden="true" />
