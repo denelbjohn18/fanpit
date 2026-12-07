@@ -246,6 +246,7 @@
 .festival-cloud-middle {
   --bank-paper: #a9b1d9;
   --bank-shadow: #50477b;
+  overflow: visible;
   transform: translate3d(calc(-61% - 26vw * var(--drop-fade)), calc(62dvh - 128dvh * var(--drop-progress)), 0) rotate(11deg);
 }
 
