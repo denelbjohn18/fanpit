@@ -37,11 +37,7 @@ export function fanRadius(percentile: number): number {
   return 112 + 170 * Math.log10(1 + 1000 * percentile) / Math.log10(100001);
 }
 
-export function fanStageClearance(x: number, y: number, scale: number): number {
-  // Include raised hands, hair, shoes and the full range of fan lean.
-  const halfWidth = 14 * scale + 1;
-  const aboveFeet = 28 * scale + 1;
-  const belowFeet = 4 * scale + 1;
+export function stageClearance(x: number, y: number, halfWidth = 0, aboveFeet = 0, belowFeet = 0): number {
   let clearance = -Infinity;
   for (const edge of stageEdges) {
     const cornerX = x - ARENA_X - edge.x - Math.sign(edge.normalX) * halfWidth;
@@ -49,6 +45,11 @@ export function fanStageClearance(x: number, y: number, scale: number): number {
     clearance = Math.max(clearance, cornerX * edge.normalX + cornerY * edge.normalY);
   }
   return clearance;
+}
+
+export function fanStageClearance(x: number, y: number, scale: number): number {
+  // Include raised hands, hair, shoes and the full range of fan lean.
+  return stageClearance(x, y, 14 * scale + 1, 28 * scale + 1, 4 * scale + 1);
 }
 
 function path(ctx: Painter, points: readonly Point[]) {

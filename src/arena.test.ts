@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ARENA_WIDTH, ARENA_X, ARENA_Y, fanRadius, fanStageClearance } from "./arena-art.ts";
+import { ARENA_WIDTH, ARENA_X, ARENA_Y, fanRadius, fanStageClearance, stageClearance } from "./arena-art.ts";
 import { positionFans } from "./arena-markers.ts";
 import { compareFans, rankCrowdFans } from "./arena-ranking.ts";
 import type { Entry } from "./types.ts";
@@ -52,6 +52,14 @@ test("five pinned fan markers stay visible and separated on a narrow screen", ()
       assert.ok(Math.hypot(fan.x - other.x, fan.y - other.y) >= fan.clearanceRadius + other.clearanceRadius + spacing);
     }
   });
+});
+
+test("a marker above the truss clears the full stage outline", () => {
+  const fan = { ...base, id: "clip-21", percentile: 0.005 };
+  const mobile = { width: 375, height: 667, artWidth: 694 };
+  const [position] = positionFans([fan], undefined, mobile);
+  assert.equal(position?.entry.id, fan.id);
+  assert.ok(stageClearance(position.x, position.y) >= position.clearanceRadius + 3 * ARENA_WIDTH / mobile.artWidth);
 });
 
 test("two exact ranks compare even when only one artist card includes a percentage", () => {

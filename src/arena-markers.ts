@@ -1,4 +1,4 @@
-import { ARENA_WIDTH, ARENA_X, ARENA_Y, fanRadius } from "./arena-art.ts";
+import { ARENA_WIDTH, ARENA_X, ARENA_Y, fanRadius, stageClearance } from "./arena-art.ts";
 import type { Entry } from "./types";
 
 export type ArtView = { width: number; height: number; artWidth: number };
@@ -38,6 +38,8 @@ export function positionFans(entries: Entry[], ownId: string | undefined, view: 
         const y = ARENA_Y + dy;
         if (Math.abs(dx) + gap / 2 > halfWidth || Math.abs(dy) + gap > halfHeight) continue;
         if (Math.abs(dx) < 130 + clearanceRadius && y > 243 - clearanceRadius && y < 420 + clearanceRadius) continue;
+        // Clear the full stage outline, including the marker's visible shadow.
+        if (stageClearance(x, y) < clearanceRadius + 3 * unitsPerPixel) continue;
         if (Math.abs(dx) < 144 * unitsPerPixel && y > 396 && y < 412 + 2 * gap) continue;
         if (positions.some(fan => (x - fan.x) ** 2 + (y - fan.y) ** 2 < (clearanceRadius + fan.clearanceRadius + markerSpacing) ** 2)) continue;
         positions.push({ entry, x, y, clearanceRadius });
