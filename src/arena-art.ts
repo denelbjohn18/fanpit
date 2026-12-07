@@ -271,7 +271,7 @@ function drawStage(ctx: Painter, accent: string) {
   ctx.restore();
 }
 
-export function drawArena(canvas: HTMLCanvasElement, accent: string, viewport?: Viewport) {
+export function drawArena(canvas: HTMLCanvasElement, accent: string, viewport?: Viewport, showSpotRings = false) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width, height, artWidth } = viewport ?? { width: ARENA_WIDTH, height: ARENA_HEIGHT, artWidth: ARENA_WIDTH };
@@ -295,5 +295,20 @@ export function drawArena(canvas: HTMLCanvasElement, accent: string, viewport?: 
 
   oval(ctx, ARENA_X + 4, ARENA_Y + 28, 133, 47, "#41462e59");
   drawCrowd(ctx, accent, left, top, worldWidth, worldHeight);
+  if (showSpotRings) {
+    ctx.save();
+    ctx.setLineDash([12, 8]);
+    for (const radius of [176, 227, 278]) {
+      ctx.beginPath();
+      ctx.ellipse(ARENA_X, ARENA_Y, radius, radius * .78, 0, 0, TAU);
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#292b23b3";
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#f3ead4e6";
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
   drawStage(ctx, accent);
 }

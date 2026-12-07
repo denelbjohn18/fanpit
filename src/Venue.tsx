@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowsHorizontal } from '@phosphor-icons/react'
+import { ArrowRight, ArrowsHorizontal } from '@phosphor-icons/react'
 import { Link } from 'react-router-dom'
 import type { MouseEvent } from 'react'
 import { drawPark, drawVenue, makeParkTexture, MAP_HEIGHT, MAP_SIGNS, MAP_WIDTH, STAGE_COLORS, STAGE_NAMES } from './map-art'
@@ -154,10 +154,11 @@ export default function Venue({ stages, initialPan, justOpened, onEnter }: Venue
                   if (button.left < view.left + 8) scroller.scrollLeft += button.left - view.left - 8
                   else if (button.right > view.right - 8) scroller.scrollLeft += button.right - view.right + 8
                 }}
-                aria-label={`Open ${artist.name} at ${venue}`}
+                aria-label={`${artist.name}, ${venue}, enter stage`}
               >
-                <span className="map-sign-venue">{venue}</span>
                 <span className="map-sign-name">{artist.name}</span>
+                <span className="map-sign-venue">{venue}</span>
+                <span className="stage-entry-action">Enter stage <ArrowRight size={14} weight="bold" aria-hidden="true" /></span>
               </Link>
             )
           })}
