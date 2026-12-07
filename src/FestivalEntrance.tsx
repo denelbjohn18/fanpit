@@ -163,8 +163,16 @@ export default function FestivalEntrance({ children, skipAnimation, onOpenPanel 
             <CloudBank layer="near" />
           </div>
           <section id="festival-intro" ref={intro} tabIndex={-1} className="festival-intro" aria-labelledby="festival-intro-heading">
+            <div className="intro-contours" aria-hidden="true">
+              <span className="intro-contour-corner" />
+              <span className="intro-contour-corner" />
+              <span className="intro-contour-corner" />
+              <span className="intro-contour-corner" />
+            </div>
             <LandingActions onOpen={onOpenPanel} />
-            <img className="intro-brand" src="/fanpit-entrance-logo.webp" alt="fanPit" width={457} height={480} />
+            <div className="intro-brand">
+              <img src="/fanpit-entrance-logo.webp" alt="fanPit" width={457} height={480} />
+            </div>
             <div className="intro-poster">
               <h1 id="festival-intro-heading">
                 Your <span className="intro-wrapped-wordmark">

@@ -32,6 +32,8 @@
 
 .festival-intro {
   --poster-paper: #f3ead4;
+  --intro-plum: #1e1531;
+  --intro-contour-art: url('/festival-contours.webp');
   position: absolute;
   z-index: 3;
   inset: 0;
@@ -42,18 +44,90 @@
   isolation: isolate;
   overflow: clip;
   color: var(--poster-paper);
-  background: #1f1532 url('/festival-contours.webp') center / 100% 100% no-repeat;
+  background: var(--intro-plum);
   transform: translateY(calc(-20dvh * var(--poster-exit))) scale(calc(1 + .06 * var(--poster-exit)));
   opacity: calc(1 - var(--poster-exit));
 }
 
-.intro-poster { grid-row: 2; width: min(100%, 70rem); text-align: center; }
+.intro-contours {
+  --top-share: .44;
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  display: grid;
+  grid-template: calc(100% * var(--top-share)) 1fr / repeat(2, minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.intro-contour-corner {
+  position: relative;
+  overflow: clip;
+}
+
+/* Keep the artwork aligned to the poster and clip the movement inside each corner. */
+.intro-contour-corner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--intro-contour-art);
+  background-position: var(--corner);
+  background-repeat: no-repeat;
+  background-size: var(--contour-width, 200%) calc(100% / var(--corner-height, var(--top-share)));
+  transform-origin: var(--corner);
+}
+
+.intro-contour-corner:nth-child(1) { --corner: left top; --contour-phase: -1s; }
+.intro-contour-corner:nth-child(2) { --corner: right top; --contour-phase: -9s; }
+.intro-contour-corner:nth-child(3) { --corner: left bottom; --contour-phase: -5s; }
+.intro-contour-corner:nth-child(4) { --corner: right bottom; --contour-phase: -13s; }
+.intro-contour-corner:nth-child(n + 3) { --corner-height: calc(1 - var(--top-share)); }
+
+@keyframes intro-contour-flow {
+  0%, 100% { transform: scale(1); }
+  28% { transform: scale(1.05, 1.016); }
+  57% { transform: scale(1.028, 1.055); }
+  82% { transform: scale(1.008, 1.025); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .festival-drop:not([data-skip-animation]) .intro-contour-corner::before {
+    animation: intro-contour-flow 16s ease-in-out var(--contour-phase) infinite;
+  }
+
+  .festival-intro[inert] .intro-contour-corner::before { animation-play-state: paused; }
+}
+
+.intro-brand, .intro-poster { position: relative; }
+.intro-brand, .intro-poster, .intro-scroll-guide { isolation: isolate; }
+
+/* The clear area follows the actual content when the hero reflows. */
+:is(.intro-brand, .intro-poster, .intro-scroll-guide)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -16px;
+  border-radius: 12px;
+  background: var(--intro-plum);
+  box-shadow: 0 0 20px 16px var(--intro-plum);
+  pointer-events: none;
+}
+
+.intro-poster {
+  grid-row: 2;
+  width: fit-content;
+  max-width: min(100%, 70rem);
+  text-align: center;
+}
 
 .intro-brand {
   align-self: start;
+  margin-bottom: 12px;
+}
+
+.intro-brand img {
+  display: block;
   width: auto;
   height: clamp(56px, min(37vw, 21svh), 176px);
-  margin-bottom: 12px;
 }
 
 .intro-poster h1 {
@@ -118,6 +192,7 @@
   text-decoration: none;
   text-shadow: 1px 2px #141711;
 }
+.intro-scroll-guide::before { border-radius: 12px 12px 36% 36% / 12px 12px 26px 26px; }
 .intro-scroll-guide svg { color: var(--acid); transition: transform .18s ease-out; }
 .intro-scroll-guide:hover svg { transform: translateY(3px); }
 
@@ -188,8 +263,14 @@
   .intro-poster p { max-width: 30ch; }
 }
 
+@media (max-width: 900px) {
+  .intro-contour-corner:nth-child(n + 3) { --contour-width: 166%; }
+}
+
 @media (max-width: 599px) {
-  .festival-intro { background-image: url('/festival-contours-mobile.webp'); }
+  .festival-intro { --intro-contour-art: url('/festival-contours-mobile.webp'); }
+  .intro-contour-corner:nth-child(-n + 2) { --contour-width: 180%; }
+  .intro-scroll-guide { max-width: 78vw; text-align: center; text-wrap: balance; }
 }
 
 @media (max-height: 530px) and (orientation: landscape) {
