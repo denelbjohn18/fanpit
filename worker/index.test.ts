@@ -9,11 +9,13 @@ import { tursoDatabase } from './turso.ts';
 
 interface Result {
   name?: string | null;
+  nameLocked?: true;
   artist?: { id: string; name: string; count: number; spotifyId?: string };
   artists?: Array<{ id: string; name: string; count: number }>;
   entries?: Array<{ id: string; name: string; avatarIndex: number }>;
   entry?: {
     id: string;
+    name: string;
     artistId: string;
     artistName: string;
     percentile: number | null;
@@ -31,7 +33,8 @@ async function testDatabase() {
   const fourth = await readFile(new URL('../migrations/0004_stage_media.sql', import.meta.url), 'utf8');
   const fifth = await readFile(new URL('../migrations/0005_portrait_revisions.sql', import.meta.url), 'utf8');
   const sixth = await readFile(new URL('../migrations/0006_stage_bands.sql', import.meta.url), 'utf8');
-  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\n${fourth}\n${fifth}\n${sixth}\nCOMMIT;`);
+  const profiles = await readFile(new URL('../migrations/0007_fan_profiles.sql', import.meta.url), 'utf8');
+  await client.executeMultiple(`BEGIN IMMEDIATE;\n${first}\n${second}\n${third}\n${fourth}\n${fifth}\n${sixth}\n${profiles}\nCOMMIT;`);
   return { client, db: tursoDatabase(client) };
 }
 
@@ -349,7 +352,65 @@ test('only the card owner can move a misread card to the right stage', async () 
   }
 });
 
-test('deleting browser data removes owned cards and reports and prevents pending writes from restoring them', { timeout: 5000 }, async () => {
+test('a Settings display name updates existing cards and becomes the name for future cards', async () => {
+  const { client, db } = await testDatabase();
+  try {
+    const origin = 'https://fanpit.example';
+    const send = (path: string, method: string, body?: unknown, cookie?: string, from = origin) => handleApiRequest(
+      new Request(origin + path, {
+        method,
+        headers: { origin: from, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), db,
+    );
+    const rename = (name: string, cookie?: string, from?: string) => send('/api/me', 'PATCH', { name }, cookie, from);
+    const claim = { name: 'Old alias', artistName: 'First Artist', year: 2026, percentile: 2, rank: null };
+    const first = await send('/api/entries', 'POST', claim);
+    const legacyCookie = first.headers.get('set-cookie')?.split(';', 1)[0];
+    const { entry } = await first.json<Result>();
+    assert.ok(legacyCookie && entry);
+    assert.equal((await rename('An alias', legacyCookie, 'https://elsewhere.example')).status, 403);
+    assert.equal((await rename(' ')).status, 400);
+    assert.equal((await rename('🎵'.repeat(37))).status, 400);
+
+    const hidden = (await (await send('/api/entries', 'POST', { ...claim, artistName: 'Hidden Artist' }, legacyCookie)).json<Result>()).entry;
+    assert.ok(hidden);
+    await client.execute({ sql: "UPDATE entries SET hidden_at = 'hidden' WHERE id = ?", args: [hidden.id] });
+    const saved = await rename('  E\u0301lodie    Fan  ', legacyCookie);
+    assert.equal(saved.status, 200);
+    const profile = await saved.json<Result>();
+    assert.equal(profile.name, 'Élodie Fan');
+    assert.equal(profile.nameLocked, true);
+    assert.deepEqual(profile.entries?.map(card => [card.id, card.name]), [[entry.id, 'Élodie Fan']]);
+    assert.equal((await client.execute({ sql: 'SELECT name FROM entries WHERE id = ?', args: [hidden.id] })).rows[0].name, 'Élodie Fan');
+    const stage = await send(`/api/stage/${entry.artistId}/2026`, 'GET');
+    assert.equal((await stage.json<Result>()).entries?.[0].name, 'Élodie Fan');
+
+    const edited = await send(`/api/entries/${entry.id}`, 'PATCH', { ...claim, rank: 42 }, legacyCookie);
+    assert.equal((await edited.json<Result>()).entry?.name, 'Élodie Fan');
+    const future = await send('/api/entries', 'POST', { ...claim, artistName: 'Future Artist' }, legacyCookie);
+    assert.equal((await future.json<Result>()).entry?.name, 'Élodie Fan');
+
+    const empty = await rename('New Fan');
+    const newCookie = empty.headers.get('set-cookie')?.split(';', 1)[0];
+    assert.ok(newCookie && newCookie !== legacyCookie);
+    assert.deepEqual(await empty.json(), { name: 'New Fan', entries: [], nameLocked: true });
+    assert.deepEqual(await (await send('/api/me', 'GET', undefined, newCookie)).json(), {
+      name: 'New Fan', entries: [], nameLocked: true,
+    });
+    const newCard = await send('/api/entries', 'POST', claim, newCookie);
+    const newEntry = (await newCard.json<Result>()).entry;
+    assert.equal(newEntry?.name, 'New Fan');
+    assert.equal((await send(`/api/entries/${newEntry?.id}`, 'DELETE', undefined, newCookie)).status, 200);
+    assert.deepEqual(await (await send('/api/me', 'GET', undefined, newCookie)).json(), {
+      name: 'New Fan', entries: [], nameLocked: true,
+    });
+  } finally {
+    client.close();
+  }
+});
+
+test('deleting browser data removes the saved name, cards and reports and prevents pending writes from restoring them', { timeout: 5000 }, async () => {
   const { client, db } = await testDatabase();
   try {
     const origin = 'https://fanpit.example';
@@ -382,15 +443,20 @@ test('deleting browser data removes owned cards and reports and prevents pending
       method: 'DELETE', headers: { origin: from, ...(cookie ? { cookie } : {}) },
     });
     assert.equal((await remove(fan.cookie, 'https://elsewhere.example')).status, 403);
+    const savedProfile = await send('/api/me', {
+      method: 'PATCH', headers: { origin, cookie: fan.cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Fan to Delete' }),
+    });
+    assert.equal(savedProfile.status, 200);
     const before = await send('/api/me', { headers: { cookie: fan.cookie } });
     assert.deepEqual((await before.json<Result>()).entries?.map(entry => entry.id), [fan.entry.id]);
 
-    const pausePost = (path: string, body: unknown) => {
+    const pauseWrite = (path: string, body: unknown, method = 'POST') => {
       let bodyRead!: () => void;
       let stream!: ReadableStreamDefaultController<Uint8Array>;
       const reading = new Promise<void>(resolve => { bodyRead = resolve; });
       const request = {
-        method: 'POST', duplex: 'half', headers: { origin, 'content-type': 'application/json', cookie: fan.cookie },
+        method, duplex: 'half', headers: { origin, 'content-type': 'application/json', cookie: fan.cookie },
         body: new ReadableStream<Uint8Array>({ pull(controller) { stream = controller; bodyRead(); } }, { highWaterMark: 0 }),
       } satisfies RequestInit & { duplex: 'half' };
       return {
@@ -402,19 +468,20 @@ test('deleting browser data removes owned cards and reports and prevents pending
         },
       };
     };
-    const pendingCard = pausePost('/api/entries', { name: 'First Fan', artistName: 'Shared Artist', year: 2026, percentile: 1, rank: null });
-    const pendingReport = pausePost(`/api/entries/${other.entry.id}/report`, { reason: 'Report from pending request' });
-    await Promise.all([pendingCard.reading, pendingReport.reading]);
+    const pendingCard = pauseWrite('/api/entries', { name: 'First Fan', artistName: 'Shared Artist', year: 2026, percentile: 1, rank: null });
+    const pendingReport = pauseWrite(`/api/entries/${other.entry.id}/report`, { reason: 'Report from pending request' });
+    const pendingRename = pauseWrite('/api/me', { name: 'Pending Name' }, 'PATCH');
+    const pendingWrites = [pendingCard, pendingReport, pendingRename];
+    await Promise.all(pendingWrites.map(pending => pending.reading));
 
     // The application removes dependent reports even if the connection does not enforce foreign keys.
     await client.execute('PRAGMA foreign_keys = OFF');
     const response = await remove(fan.cookie);
-    pendingCard.resume();
-    pendingReport.resume();
+    pendingWrites.forEach(pending => pending.resume());
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });
     assert.equal(response.headers.get('set-cookie'), 'roll_call_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure');
-    for (const pending of await Promise.all([pendingCard.response, pendingReport.response])) {
+    for (const pending of await Promise.all(pendingWrites.map(write => write.response))) {
       assert.equal(pending.status, 409);
       assert.match((await pending.json<{ error: string }>()).error, /data was deleted/u);
       assert.equal(pending.headers.get('set-cookie'), null);
@@ -463,6 +530,39 @@ test('rate limits concurrent writes without retaining a raw address', async (con
     const { rows } = await client.execute('SELECT bucket, hits FROM write_rate_limits ORDER BY hits');
     assert.deepEqual(rows.map((row) => row.hits), [24, 25]);
     assert.ok(rows.every((row) => /^[a-f0-9]{64}$/.test(String(row.bucket))));
+  } finally {
+    client.close();
+  }
+});
+
+test('feedback is validated, unavailable without a sender, and throttled independently', async () => {
+  const { client, db } = await testDatabase();
+  const origin = 'https://fanpit.example';
+  const submissionId = '6f01bea6-02c4-41b4-bf69-de43feb14d94';
+  const deliveries: Array<{ message: string; submissionId: string }> = [];
+  const send = async (submission: (typeof deliveries)[number]) => { deliveries.push(submission); };
+  const makeRequest = (message: string, headers = {}) => new Request(`${origin}/api/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin, ...headers },
+    body: JSON.stringify({ message, submissionId }),
+  });
+  try {
+    const address = '203.0.113.17';
+    const submit = (message: string, headers = {}) =>
+      handleApiRequest(makeRequest(message, headers), db, undefined, address, undefined, send);
+    assert.equal((await submit('Hello', { origin: 'https://other.example' })).status, 403);
+    assert.equal((await submit('  ')).status, 400);
+    assert.equal((await submit('x'.repeat(901))).status, 400);
+    assert.equal((await handleApiRequest(makeRequest('Hello'), db, undefined, address)).status, 503);
+    for (let index = 0; index < 5; index++) {
+      const result = await submit('  My first line\r\nMy second line  ');
+      assert.equal(result.status, 200);
+      assert.deepEqual(await result.json(), { ok: true });
+    }
+    const limited = await submit('Hello again');
+    assert.equal(limited.status, 429);
+    assert.ok(limited.headers.get('retry-after'));
+    assert.deepEqual(deliveries, Array(5).fill({ message: 'My first line\nMy second line', submissionId }));
   } finally {
     client.close();
   }

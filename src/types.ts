@@ -19,6 +19,7 @@ export interface Entry {
 
 export interface Festival {
   name: string | null
+  nameLocked?: boolean
   entries: Entry[]
 }
 

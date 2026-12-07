@@ -661,6 +661,7 @@ export default function App() {
     const artistName = <span className="artist-name">{entry.artistName}</span>
     const movedMessage = moved ? <>Card moved to {artistName}.</> : null
     setMe(previous => ({
+      ...previous,
       name: entry.name,
       entries: previous.entries.some(item => item.id === entry.id)
         ? previous.entries.map(item => item.id === entry.id ? entry : item)
@@ -699,7 +700,7 @@ export default function App() {
       setMe(previous => {
         const merged = new Map(previous.entries.map(entry => [entry.id, entry]))
         for (const entry of entries) merged.set(entry.id, entry)
-        return { name: entries[0].name, entries: [...merged.values()] }
+        return { ...previous, name: entries[0].name, entries: [...merged.values()] }
       })
       setRevision(current => current + 1)
       announce(entries.length === 1 ? '1 stage saved.' : `${entries.length} stages saved.`)
@@ -731,6 +732,24 @@ export default function App() {
     setJustOpened(null)
     changeSkipAnimation(false)
     setRevision(current => current + 1)
+  }
+
+  async function renameProfile(name: string) {
+    const updated = await request<Festival>('/api/me', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
+    setMe(updated)
+    setRevision(current => current + 1)
+  }
+
+  async function sendFeedback(message: string, submissionId: string) {
+    await request('/api/feedback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message, submissionId }),
+    })
   }
 
   function closeConfirm() {
@@ -793,11 +812,11 @@ export default function App() {
         if (file) setCard({ artist: pendingArtist.current, initialFile: file })
       }} />
       {card && <Suspense fallback={null}>
-        <CardDialog initialFile={card.initialFile} name={me.name} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} onCollectionSaved={saveCollection} />
+        <CardDialog initialFile={card.initialFile} name={me.name} nameLocked={me.nameLocked} artist={card.artist} entry={card.entry} sharedStageId={new URLSearchParams(location.search).get('via') === 'share' ? /^\/stage\/([^/]+)\/2026$/.exec(location.pathname)?.[1] : undefined} onClose={() => setCard(null)} onSaved={save} onCollectionSaved={saveCollection} />
       </Suspense>}
       {landingPanel && <LandingDialog panel={landingPanel} onClose={() => setLandingPanel(null)}
         profile={profileStatus === 'ready' ? me : profileStatus} skipAnimation={skipAnimation}
-        onSkipAnimationChange={changeSkipAnimation} onDelete={deleteMyData} />}
+        onSkipAnimationChange={changeSkipAnimation} onSendFeedback={sendFeedback} onRename={renameProfile} onDelete={deleteMyData} />}
       {confirm && (
         <dialog ref={confirmRef} className="confirm-dialog" aria-labelledby="confirm-title" onCancel={event => { event.preventDefault(); if (!busy) closeConfirm() }}>
           <div className="confirm-heading">

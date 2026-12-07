@@ -18,6 +18,7 @@ type CollectionCard = {
 
 export type CardDialogProps = {
   name?: string | null
+  nameLocked?: boolean
   artist?: { id: string, name: string }
   entry?: Entry
   initialFile?: File
@@ -75,10 +76,10 @@ async function saveCard(
   }
 }
 
-export default function CardDialog({ name, artist, entry, initialFile, sharedStageId, onClose, onSaved, onCollectionSaved }: CardDialogProps) {
+export default function CardDialog({ name, nameLocked, artist, entry, initialFile, sharedStageId, onClose, onSaved, onCollectionSaved }: CardDialogProps) {
   const [step, setStep] = useState<'upload' | 'reading' | 'review'>(entry ? 'review' : initialFile ? 'reading' : 'upload')
   const [enteredName, setEnteredName] = useState<string>()
-  const fanName = enteredName ?? entry?.name ?? name ?? ''
+  const fanName = (nameLocked ? name : enteredName ?? entry?.name ?? name) ?? ''
   const [scan, setScan] = useState<ReadCard | null>(entry ?? null)
   const [collection, setCollection] = useState<CollectionCard[] | null>(null)
   const [spotifyArtistUrl, setSpotifyArtistUrl] = useState('')
@@ -344,7 +345,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
         {step === 'review' && collection && <form onSubmit={submitCollection} className="card-dialog__form">
           <label>
             Display name
-            <input value={fanName} onChange={event => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving || savedCount > 0} />
+            <input value={fanName} onChange={event => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required readOnly={nameLocked} disabled={saving || savedCount > 0} />
           </label>
           <p className="card-dialog__note">Check each artist and the numbers on their card. One fan stat is enough to save a stage.</p>
           <div className="card-dialog__artists">
@@ -373,7 +374,7 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
               {row.error && <p className="card-dialog__error">{row.error}</p>}
             </fieldset>)}
           </div>
-          <p className="card-dialog__notice">Your display name and card stats appear on each artist’s stage.</p>
+          <p className="card-dialog__notice">Your display name and card stats appear on each artist’s stage.{nameLocked && ' Change your display name in Settings.'}</p>
           {savedCount > 0 && <p role="status" className="card-dialog__note">
             {savedCount} of {collection.length} stages saved. You can fill in the remaining details here or add a clearer card from My Festival later.
           </p>}
@@ -409,9 +410,9 @@ export default function CardDialog({ name, artist, entry, initialFile, sharedSta
           </dl>
           <label>
             Display name
-            <input value={fanName} onChange={(event) => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required disabled={saving} />
+            <input value={fanName} onChange={(event) => setEnteredName(event.target.value)} autoComplete="off" placeholder="e.g. Mira" maxLength={36} required readOnly={nameLocked} disabled={saving} />
           </label>
-          <p className="card-dialog__notice">Your display name and card stats appear on this artist’s stage.</p>
+          <p className="card-dialog__notice">Your display name and card stats appear on this artist’s stage.{nameLocked && ' Change your display name in Settings.'}</p>
           {error && <p role="alert" className="card-dialog__error">{error}</p>}
           <div className="card-dialog__actions">
             <button type="button" className="card-dialog__text-button" onClick={() => photoInput.current?.click()} disabled={saving}>Replace screenshot</button>

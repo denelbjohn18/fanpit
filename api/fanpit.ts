@@ -2,6 +2,7 @@ import { createClient } from '@libsql/client/web';
 import { waitUntil } from '@vercel/functions';
 import { handleApiRequest, stageMetadata } from '../worker/handler.ts';
 import type { SqlDatabase } from '../worker/database.ts';
+import { createFeedbackSender } from '../worker/feedback.ts';
 import { tursoDatabase } from '../worker/turso.ts';
 import { resolveStageMedia, renderPortrait } from '../portraits/catalog.mjs';
 
@@ -12,6 +13,7 @@ function database() {
 }
 
 const db = database();
+const sendFeedback = createFeedbackSender(process.env.RESEND_API_KEY);
 const stagePath = /^\/stage\/([a-z0-9-]+)\/2026\/?$/;
 const defaultMetadata = `<title>fanPit · 2026</title>
   <meta name="description" content="Drop a Wrapped artist card and find your spot in the crowd. A festival built by fans.">`;
@@ -58,6 +60,6 @@ export default {
     }
     const forwardedRequest = destination ? new Request(url, request) : request;
     return handleApiRequest(forwardedRequest, db, undefined, request.headers.get('x-vercel-forwarded-for'),
-      { waitUntil, resolve: resolveStageMedia, render: renderPortrait });
+      { waitUntil, resolve: resolveStageMedia, render: renderPortrait }, sendFeedback);
   },
 };

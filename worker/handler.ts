@@ -1,11 +1,13 @@
 import { shareOrigin } from '../src/site-origin.ts';
 import type { SqlDatabase } from './database.ts';
+import type { FeedbackSender } from './feedback.ts';
 import { portraitImage, stagePortraitStatus, warmStageMedia, type PortraitRuntime } from './portraits.ts';
 
 const YEAR = 2026;
 const PAGE_SIZE = 24;
 const COOKIE_NAME = 'roll_call_session';
 const MAX_JSON_BYTES = 4_096;
+const MAX_FEEDBACK_LENGTH = 900;
 const WRITE_WINDOW_MS = 600_000;
 const SESSION_REVOCATION_MS = 600_000;
 const SESSION_WRITE_LIMIT = 24;
@@ -142,19 +144,20 @@ function deletionKey(token: string) {
   return hashToken(`deleted-session:${token}`);
 }
 
-async function allowWrite(request: Request, url: URL, db: SqlDatabase, remoteAddress?: string | null) {
+async function allowWrite(request: Request, url: URL, db: SqlDatabase, remoteAddress?: string | null, feedback = false) {
   const now = Date.now();
   const expiresAt = (Math.floor(now / WRITE_WINDOW_MS) + 1) * WRITE_WINDOW_MS;
   const address = remoteAddress?.split(',', 1)[0].trim().toLowerCase();
   const hasAddress = address && /^[0-9a-f:.]{3,45}$/.test(address) && /[.:]/.test(address);
   const token = session(request);
-  const scope = `${url.hostname}:${expiresAt}`;
+  const scope = `${url.hostname}:${expiresAt}${feedback ? ':feedback' : ''}`;
   const [networkKey, sessionKey] = await Promise.all([
     hashToken(`${scope}:address:${hasAddress ? address : 'unavailable'}`),
     token ? hashToken(`${scope}:session:${token}`) : null,
   ]);
-  const keys = [networkKey, hasAddress ? NETWORK_WRITE_LIMIT : NO_ADDRESS_WRITE_LIMIT];
-  if (sessionKey) keys.push(sessionKey, SESSION_WRITE_LIMIT);
+  const networkLimit = feedback ? (hasAddress ? 5 : 12) : (hasAddress ? NETWORK_WRITE_LIMIT : NO_ADDRESS_WRITE_LIMIT);
+  const keys = [networkKey, networkLimit];
+  if (sessionKey) keys.push(sessionKey, feedback ? 3 : SESSION_WRITE_LIMIT);
   const keySlots = sessionKey ? '(?, ?), (?, ?)' : '(?, ?)';
   const [result] = await db.batch<{ bucket: string }>([
     db.prepare(`WITH candidates(bucket, ceiling) AS (VALUES ${keySlots}),
@@ -174,7 +177,8 @@ async function allowWrite(request: Request, url: URL, db: SqlDatabase, remoteAdd
     )`).bind(now),
   ]);
   if (!result.results.length) {
-    throw new RequestError(429, 'Too many changes in a short time. Try again soon.', Math.max(1, Math.ceil((expiresAt - now) / 1_000)));
+    const message = feedback ? 'Too many feedback messages. Try again soon.' : 'Too many changes in a short time. Try again soon.';
+    throw new RequestError(429, message, Math.max(1, Math.ceil((expiresAt - now) / 1_000)));
   }
 }
 
@@ -279,7 +283,8 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase, portraits?:
   try {
     entry = await db.prepare(`INSERT INTO entries
       (id, owner_hash, artist_id, name, percentile, rank, year, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT ${SESSION_REVOKED}
+      SELECT ?, ?, ?, COALESCE((SELECT name FROM fan_profiles WHERE owner_hash = ?), ?), ?, ?, ?, ?, ?
+      WHERE NOT ${SESSION_REVOKED}
       ON CONFLICT (owner_hash, artist_id, year) DO UPDATE SET
         name = excluded.name,
         percentile = COALESCE(excluded.percentile, CASE WHEN ? THEN entries.percentile END),
@@ -287,8 +292,8 @@ async function addEntry(request: Request, url: URL, db: SqlDatabase, portraits?:
         updated_at = excluded.updated_at
       WHERE entries.hidden_at IS NULL
       RETURNING ${RETURNED_ENTRY_FIELDS}`)
-      .bind(crypto.randomUUID(), ownerHash, artist.id, claim.name, claim.percentile, claim.rank, YEAR, now, now, revokedKey, time,
-        preserveMissingStats, preserveMissingStats)
+      .bind(crypto.randomUUID(), ownerHash, artist.id, ownerHash, claim.name, claim.percentile, claim.rank,
+        YEAR, now, now, revokedKey, time, preserveMissingStats, preserveMissingStats)
       .first<Omit<Entry, 'artistName'>>();
   } catch (error) {
     if (error instanceof Error && error.message.includes('active_stage_limit')) {
@@ -318,7 +323,9 @@ async function editEntry(request: Request, db: SqlDatabase, id: string, portrait
   const artist = await resolveArtist(db, claim.artistName, claim.artistId, claim.spotifyId);
   let entry: Omit<Entry, 'artistName'> | null;
   try {
-    entry = await db.prepare(`UPDATE entries SET artist_id = ?, name = ?, percentile = ?, rank = ?, updated_at = ?
+    entry = await db.prepare(`UPDATE entries SET artist_id = ?,
+      name = COALESCE((SELECT name FROM fan_profiles WHERE owner_hash = entries.owner_hash), ?),
+      percentile = ?, rank = ?, updated_at = ?
       WHERE ${ownedEntry} RETURNING ${RETURNED_ENTRY_FIELDS}`)
       .bind(artist.id, claim.name, claim.percentile, claim.rank, new Date().toISOString(), ...owner)
       .first<Omit<Entry, 'artistName'>>();
@@ -333,19 +340,55 @@ async function editEntry(request: Request, db: SqlDatabase, id: string, portrait
   return json({ entry: { ...entry, artistName: artist.name } });
 }
 
-async function getMe(request: Request, db: SqlDatabase) {
-  const token = session(request);
-  if (!token) return json({ name: null, entries: [] });
-  const { results: rows } = await db.prepare(`SELECT ${ENTRY_FIELDS}, e.updated_at AS updatedAt FROM entries e
-    JOIN artists a ON a.id = e.artist_id
-    WHERE e.owner_hash = ? AND e.year = ? AND e.hidden_at IS NULL
-    ORDER BY e.created_at, e.id`)
-    .bind(await hashToken(token), YEAR).all<Entry & { updatedAt: string }>();
-  const latest = rows.reduce<(typeof rows)[number] | null>((current, row) => {
+type FestivalRow = ((Entry & { updatedAt: string }) | { id: null }) & { profileName: string | null };
+
+function festivalQuery(db: SqlDatabase, ownerHash: string) {
+  return db.prepare(`SELECT ${ENTRY_FIELDS}, e.updated_at AS updatedAt,
+    (SELECT name FROM fan_profiles WHERE owner_hash = owner.hash) AS profileName
+    FROM (SELECT ? AS hash) owner
+    LEFT JOIN entries e
+      ON e.owner_hash = owner.hash AND e.year = ? AND e.hidden_at IS NULL
+    LEFT JOIN artists a ON a.id = e.artist_id
+    ORDER BY e.created_at, e.id`).bind(ownerHash, YEAR);
+}
+
+function festivalResponse(rows: FestivalRow[]) {
+  const entries = rows.filter(row => row.id !== null);
+  const latest = entries.reduce<(typeof entries)[number] | null>((current, row) => {
     if (!current || row.updatedAt > current.updatedAt || (row.updatedAt === current.updatedAt && row.id > current.id)) return row;
     return current;
   }, null);
-  return json({ name: latest?.name ?? null, entries: rows.map(({ updatedAt, ...entry }) => entry) });
+  const profileName = rows[0]?.profileName;
+  return json({
+    name: profileName ?? latest?.name ?? null,
+    entries: entries.map(({ updatedAt, profileName, ...entry }) => entry),
+    ...(profileName ? { nameLocked: true } : {}),
+  });
+}
+
+async function getMe(request: Request, db: SqlDatabase) {
+  const token = session(request);
+  if (!token) return json({ name: null, entries: [] });
+  const { results } = await festivalQuery(db, await hashToken(token)).all<FestivalRow>();
+  return festivalResponse(results);
+}
+
+async function renameMe(request: Request, url: URL, db: SqlDatabase) {
+  const name = requestText((await readJson(request)).name, 'display name', 36);
+  const existingSession = session(request);
+  const token = existingSession ?? crypto.randomUUID();
+  const [ownerHash, revokedKey] = await Promise.all([hashToken(token), deletionKey(token)]);
+  const time = Date.now();
+  const [saved, , { results }] = await db.batch<FestivalRow>([
+    db.prepare(`INSERT INTO fan_profiles (owner_hash, name) SELECT ?, ? WHERE NOT ${SESSION_REVOKED}
+      ON CONFLICT (owner_hash) DO UPDATE SET name = excluded.name`).bind(ownerHash, name, revokedKey, time),
+    db.prepare(`UPDATE entries SET name = ? WHERE owner_hash = ? AND NOT ${SESSION_REVOKED}`)
+      .bind(name, ownerHash, revokedKey, time),
+    festivalQuery(db, ownerHash),
+  ]);
+  if (!saved.meta.changes) throw new RequestError(409, SESSION_REVOKED_MESSAGE);
+  const response = festivalResponse(results);
+  return existingSession ? response : setSession(response, token, url);
 }
 
 async function deleteMe(request: Request, url: URL, db: SqlDatabase, remoteAddress?: string | null) {
@@ -361,6 +404,7 @@ async function deleteMe(request: Request, url: URL, db: SqlDatabase, remoteAddre
       db.prepare(`DELETE FROM reports WHERE reporter_hash = ? OR entry_id IN (SELECT id FROM entries WHERE owner_hash = ?)`)
         .bind(owner, owner),
       db.prepare('DELETE FROM entries WHERE owner_hash = ?').bind(owner),
+      db.prepare('DELETE FROM fan_profiles WHERE owner_hash = ?').bind(owner),
     ]);
   }
   return setSession(json({ ok: true }), null, url);
@@ -490,12 +534,40 @@ export async function stageMetadata(url: URL, db: SqlDatabase, artistId: string)
     <meta name="twitter:description" content="${description}">`;
 }
 
+async function submitFeedback(
+  request: Request,
+  url: URL,
+  db: SqlDatabase,
+  remoteAddress: string | null | undefined,
+  send: FeedbackSender | undefined,
+) {
+  requireSameOrigin(request, url);
+  const { message, submissionId } = await readJson(request);
+  const text = typeof message === 'string' ? message.replace(/\r\n?/g, '\n').trim() : '';
+  if (!text || text.length > MAX_FEEDBACK_LENGTH || UNSAFE_TEXT.test(text.replace(/[\n\t]/g, ''))) {
+    throw new RequestError(400, `Enter a message of 1 to ${MAX_FEEDBACK_LENGTH} characters.`);
+  }
+  if (typeof submissionId !== 'string' || !ENTRY_ID.test(submissionId)) {
+    throw new RequestError(400, 'This feedback could not be submitted. Please try again.');
+  }
+  if (!send) throw new RequestError(503, 'Feedback is temporarily unavailable. Please try again later.');
+  await allowWrite(request, url, db, remoteAddress, true);
+  try {
+    await send({ message: text, submissionId });
+  } catch {
+    console.warn('Feedback email delivery failed');
+    throw new RequestError(503, 'Feedback couldn’t be sent. Please try again.');
+  }
+  return json({ ok: true });
+}
+
 export async function handleApiRequest(
   request: Request,
   db: SqlDatabase,
   path?: string,
   remoteAddress?: string | null,
   portraits?: PortraitRuntime,
+  sendFeedback?: FeedbackSender,
 ): Promise<Response> {
   const url = new URL(request.url);
   const pathname = path ?? url.pathname;
@@ -503,6 +575,11 @@ export async function handleApiRequest(
   try {
     if (method === 'GET' && pathname === '/api/artists') return await getArtists(url, db);
     if (method === 'GET' && pathname === '/api/me') return await getMe(request, db);
+    if (method === 'PATCH' && pathname === '/api/me') {
+      requireSameOrigin(request, url);
+      await allowWrite(request, url, db, remoteAddress);
+      return await renameMe(request, url, db);
+    }
     if (method === 'DELETE' && pathname === '/api/me') {
       requireSameOrigin(request, url);
       return await deleteMe(request, url, db, remoteAddress);
@@ -523,6 +600,9 @@ export async function handleApiRequest(
         if (!artist) return json({ status: 'unavailable' });
         return json(await stagePortraitStatus(db, artist, portraits));
       }
+    }
+    if (method === 'POST' && pathname === '/api/feedback') {
+      return await submitFeedback(request, url, db, remoteAddress, sendFeedback);
     }
     if (method === 'POST' && pathname === '/api/entries') {
       requireSameOrigin(request, url);
